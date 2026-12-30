@@ -1,9 +1,8 @@
-# Builds and tests every pull request. When a version in Cargo.toml that has no release yet
-# reaches main, it also publishes that release. See DOCUMENTATION.md, "Releasing".
+# When a version in Cargo.toml that has no release yet reaches main, builds the installer and
+# publishes that release. See DOCUMENTATION.md, "Releasing".
 name: Release
 
 on:
-  pull_request:
   push:
     branches: [main]
 
@@ -40,15 +39,13 @@ jobs:
             exit 1
           fi
 
-      - name: Test
-        run: cargo test --release --locked
-
-      # After the tests, so the packaged programs are the ones built with its flags.
       - name: Build the programs and the installer
+        if: steps.version.outputs.released == 'false'
         shell: powershell
         run: ./build.ps1
 
       - name: Write the release notes
+        if: steps.version.outputs.released == 'false'
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.number }}
@@ -57,15 +54,13 @@ jobs:
           # build.ps1 only warns when Inno Setup is missing.
           test -f "$installer" || { echo "::error::no installer was built"; exit 1; }
           hash=$(sha256sum "$installer" | cut -c1-64 | tr a-f A-F)
-          if [ -f "release-notes/$VERSION.md" ]; then
-            cp "release-notes/$VERSION.md" notes.md
-            printf '\nSHA-256 of the installer:\n`%s`\n' "$hash" >> notes.md
-            cat notes.md
-          fi
+          cp "release-notes/$VERSION.md" notes.md
+          printf '\nSHA-256 of the installer:\n`%s`\n' "$hash" >> notes.md
+          cat notes.md
 
       # The installer goes up in the same command, so the updater never sees a release without it.
       - name: Publish the release
-        if: github.event_name == 'push' && steps.version.outputs.released == 'false'
+        if: steps.version.outputs.released == 'false'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

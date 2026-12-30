@@ -127,7 +127,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `build.ps1` | Release build with local paths removed from the binaries, then the installer |
 | `.cargo/config.toml` | Builds the C runtime in, so no redistributable is needed |
 | `.gitignore` | Keeps build output, logs and settings out of git |
-| `.github/workflows/release.yml` | On GitHub: builds and tests pull requests, and releases a new version that reaches `main` |
+| `.github/workflows/release.yml` | On GitHub: releases a new version that reaches `main` |
 | `release-notes/` | The notes of each release, one file per version (`x.y.z.md`) |
 
 ### `src/`
@@ -233,11 +233,11 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 
 ## 9. Releasing
 
-GitHub does the release (`.github/workflows/release.yml`). On every pull request it runs the tests and builds the installer, without publishing. When `main` gets a version that has no release yet, it does the same and then publishes it.
+GitHub does the release (`.github/workflows/release.yml`): when `main` gets a version that has no release yet, it builds the installer and publishes it. It runs no tests.
 
 1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`.
 2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you.
-3. Try an installer made with `build.ps1`, and open a pull request.
+3. Run `cargo test --release`, try an installer made with `build.ps1`, and open a pull request.
 4. Merge it, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
 
 A merge without a new version releases nothing. If the workflow fails, nothing is published: fix the cause and push, or run it again from the Actions tab.
