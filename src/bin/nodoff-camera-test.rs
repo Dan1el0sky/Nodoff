@@ -96,7 +96,7 @@ fn watch() {
             continue;
         }
         let spawned = Command::new(beside_exe("nodoff-camera.exe"))
-            .args(["10000", "100", &shared::smallest_face().to_string(), "--show"])
+            .args(["10000", "100", &shared::smallest_face().to_string(), &shared::DETAIL_NEEDED.to_string(), "--show"])
             .args(shared::camera_args(shared::camera_pick().as_ref()))
             .stdout(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
@@ -283,7 +283,7 @@ unsafe fn draw(dc: HDC, scale: f32, view: &View) {
         let (verdict, color, detail) = match fresh {
             _ if !view.trouble.is_empty() => ("No picture", RED, view.trouble.clone()),
             None => ("Waiting for the camera", PALE, "If your antivirus asks about the camera, allow it".into()),
-            Some(Frame { face: None, dark: true, .. }) => ("Too dark to tell", PALE, "Covered or unlit: the PC stays awake".into()),
+            Some(Frame { face: None, dark: true, .. }) => ("Nothing to see", PALE, "Covered or very dark: the PC stays awake".into()),
             Some(Frame { face: None, .. }) => ("NOT detected", RED, "No face found".into()),
             Some(f) if f.kind == 2 => ("NOT detected", RED, "Too far away, come closer".into()),
             Some(f) if f.kind == 1 => ("Detected", GREEN, format!("{}% of the face is in the picture", f.inside)),

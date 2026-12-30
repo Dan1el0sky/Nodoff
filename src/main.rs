@@ -14,6 +14,7 @@ mod game;
 mod power;
 mod shared;
 mod tray;
+mod updates;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
@@ -40,6 +41,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const FOUND_MS: u64 = 750;
 /// How long the first look may take. A face ends it early.
 const FIRST_LOOK_MS: u64 = 2500;
+/// How often Windows' timeouts are held back while someone is there. Far below the shortest one.
+const STAY_EVERY_MS: u64 = 30_000;
+const SHORTEST_SCAN_MS: u64 = 1500;
 /// The longest single run of the camera helper.
 const LONGEST_SCAN_MS: u64 = 9500;
 const HELPER_TIMEOUT_MS: u64 = 25_000;
@@ -52,6 +56,7 @@ pub struct App {
     shared: Shared,
     pub window: AtomicIsize,
     check_now: AtomicBool,
+    update_wanted: AtomicBool,
     lid_closed: AtomicBool,
     /// How many times the lid has moved: a look begun before the last one is dropped.
     lid_moves: AtomicU32,
@@ -222,6 +227,7 @@ impl App {
                 save_settings(self.state().settings);
             }
             CMD_OPEN => open_window("--settings"),
+            CMD_UPDATE => self.update_wanted.store(true, SeqCst),
             _ => {}
         }
         if let Some(worker) = self.worker.get() {
@@ -262,6 +268,7 @@ fn main() {
         shared,
         window: AtomicIsize::new(0),
         check_now: AtomicBool::new(false),
+        update_wanted: AtomicBool::new(false),
         lid_closed: AtomicBool::new(false),
         lid_moves: AtomicU32::new(0),
         other_camera: AtomicBool::new(false),
@@ -307,9 +314,12 @@ fn watch_over() {
     // Whether a game is in front, and when that was last asked.
     let mut games = game::Games::default();
     let (mut gaming, mut asked_games) = (false, 0);
+    let mut updates = updates::Updates::load();
+    // Whether the last look saw someone, and when Windows' timeouts were last held back for them.
+    let (mut seen, mut stayed_at) = (false, 0);
     // For testing: go through one whole round at once, without waiting to be idle.
     if app.dry_run && std::env::args().any(|a| a == "--cycle") {
-        cycle(&mut checker, false);
+        seen = cycle(&mut checker, false);
         last_check = now_ms();
         last_tick = last_check;
         trim_at = Some(last_check + 3000);
@@ -321,6 +331,7 @@ fn watch_over() {
         let now = now_ms();
         if now - last_tick > 10_000 {
             last_check = now;
+            seen = false;
         }
         last_tick = now;
         app.publish(|s| s.on_battery = on_battery().into());
@@ -328,6 +339,8 @@ fn watch_over() {
             trim_memory();
             trim_at = None;
         }
+
+        look_after_updates(&mut updates, gaming);
 
         let due = app.probe_at.load(SeqCst);
         if due != 0 && now >= due && app.probe_at.compare_exchange(due, 0, SeqCst, SeqCst).is_ok() {
@@ -346,7 +359,8 @@ fn watch_over() {
                 app.rest();
                 continue;
             }
-            single_look(&mut checker);
+            seen = single_look(&mut checker);
+            stayed_at = 0;
             last_check = now_ms();
             last_tick = last_check;
             trim_at = Some(last_check + 3000);
@@ -361,9 +375,11 @@ fn watch_over() {
         if app.lid_blocks() || app.screen_off() || app.done_until_unlocked() {
             // A full interval after it opens or lights up again.
             last_check = now;
+            seen = false;
             continue;
         }
         if app.is_paused() {
+            seen = false;
             let state = app.state();
             if state.mode != PAUSED || state.until <= state.since {
                 app.rest();
@@ -385,6 +401,7 @@ fn watch_over() {
         if gaming {
             // A full interval after the game is left.
             last_check = now;
+            seen = false;
             if app.state().gaming == 0 {
                 app.publish(|s| {
                     (s.mode, s.camera, s.gaming) = (PAUSED, 0, 1);
@@ -392,6 +409,15 @@ fn watch_over() {
                 });
             }
             continue;
+        }
+
+        // Someone was there at the last look, so Windows is not to turn the screen off or sleep on
+        // them for sitting still. A locked PC is left to Windows.
+        if app.locked.load(SeqCst) {
+            seen = false;
+        } else if seen && now - stayed_at >= STAY_EVERY_MS {
+            power::stay_awake();
+            stayed_at = now;
         }
 
         let kept_on = screen_kept_on();
@@ -411,15 +437,44 @@ fn watch_over() {
             continue;
         }
 
-        cycle(&mut checker, kept_on);
+        seen = cycle(&mut checker, kept_on);
+        stayed_at = 0;
         last_check = now_ms();
         last_tick = last_check;
         trim_at = Some(last_check + 3000);
     }
 }
 
+/// Asks for a newer release now and then, passes on what was found, and installs it when told.
+fn look_after_updates(updates: &mut updates::Updates, gaming: bool) {
+    let app = app();
+    let wanted = app.state().get(UPDATES) != 0;
+    if app.update_wanted.swap(false, SeqCst) && updates.version != 0 {
+        log("downloading the update");
+        let started = updates.install();
+        app.publish(|s| s.updating = if started { UPDATE_DOWNLOADING } else { UPDATE_FAILED });
+    }
+    match updates.tick(wanted && !gaming && !app.screen_off()) {
+        updates::News::Found(version) => {
+            log(&format!("version {} is available", version_text(version)));
+            app.publish(|s| s.update = version);
+            tray::announce(HWND(app.window.load(SeqCst) as *mut _));
+        }
+        updates::News::Failed => {
+            log("the update did not work");
+            app.publish(|s| s.updating = UPDATE_FAILED);
+        }
+        updates::News::None => {}
+    }
+    // Turned off, nothing is offered either.
+    let offered = if wanted { updates.version } else { 0 };
+    if app.state().update != offered {
+        app.publish(|s| (s.update, s.updating) = (offered, 0));
+    }
+}
+
 /// One look on request: shows the result and never sleeps.
-fn single_look(checker: &mut Checker) {
+fn single_look(checker: &mut Checker) -> bool {
     let app = app();
     let kept_on = screen_kept_on();
     app.publish(|s| s.screen_kept_on = kept_on.into());
@@ -429,13 +484,16 @@ fn single_look(checker: &mut Checker) {
     if app.state().show_checks() || app.state().dim() == 2 {
         ensure_island();
     }
-    match checker.look("check now", FIRST_LOOK_MS, 0, &mut || app.quit.load(SeqCst) || app.lid_moves.load(SeqCst) != moves) {
+    let seen = checker.look("check now", FIRST_LOOK_MS, 0, &mut || app.quit.load(SeqCst) || app.lid_moves.load(SeqCst) != moves);
+    let found = matches!(seen, Seen::Face);
+    match seen {
         Seen::Face => hold(FOUND, FOUND_MS),
         Seen::Nobody => hold(NOBODY, 1700),
         Seen::Unknown => hold(UNAVAILABLE, 3000),
         Seen::Stopped => {}
     }
     app.rest();
+    found
 }
 
 /// Leaves a result on screen for a moment.
@@ -448,8 +506,8 @@ fn hold(mode: u32, ms: u64) {
 }
 
 /// One look. If nobody is there, the warning, with the camera still scanning, and then sleep.
-/// Ends early when someone is seen or input arrives.
-fn cycle(checker: &mut Checker, video: bool) {
+/// Ends early when someone is seen or input arrives. True if it ended on someone being there.
+fn cycle(checker: &mut Checker, video: bool) -> bool {
     let app = app();
     let started = now_ms();
     // A video has its own say on what appears and whether the screen dims.
@@ -465,6 +523,11 @@ fn cycle(checker: &mut Checker, video: bool) {
     let stop = |what: &str| {
         app.rest();
         log(what);
+        false
+    };
+    let found = || {
+        hold(FOUND, FOUND_MS);
+        true
     };
 
     app.show(LOOKING, true, 0);
@@ -472,9 +535,15 @@ fn cycle(checker: &mut Checker, video: bool) {
         ensure_island();
     }
     match checker.look("check", FIRST_LOOK_MS, 0, &mut || cancelled()) {
-        Seen::Face if show => return hold(FOUND, FOUND_MS),
-        Seen::Face => return app.rest(),
-        Seen::Unknown => return hold(UNAVAILABLE, 3000),
+        Seen::Face if show => return found(),
+        Seen::Face => {
+            app.rest();
+            return true;
+        }
+        Seen::Unknown => {
+            hold(UNAVAILABLE, 3000);
+            return false;
+        }
         Seen::Stopped => return stop("input: cancelled"),
         Seen::Nobody if cancelled() => return stop("input: cancelled"),
         Seen::Nobody => {}
@@ -491,15 +560,19 @@ fn cycle(checker: &mut Checker, video: bool) {
         }
         // Watches until the very end, so stepping back in at the last moment still counts.
         // Opening the camera means this finishes a little after the countdown does.
-        let watch = left.min(LONGEST_SCAN_MS);
+        // Long enough for the several pictures that "nobody" takes, even right at the end.
+        let watch = left.clamp(SHORTEST_SCAN_MS, LONGEST_SCAN_MS);
         let seen = checker.look("warning scan", watch, 150, &mut || {
             ensure_island();
             cancelled()
         });
         match seen {
             // Only a clear "nobody" goes on to sleep: a face or a camera error stops it.
-            Seen::Face => return hold(FOUND, FOUND_MS),
-            Seen::Unknown => return hold(UNAVAILABLE, 3000),
+            Seen::Face => return found(),
+            Seen::Unknown => {
+                hold(UNAVAILABLE, 3000);
+                return false;
+            }
             Seen::Stopped => return stop("warning cancelled"),
             Seen::Nobody if cancelled() => return stop("warning cancelled"),
             Seen::Nobody => {}
@@ -513,6 +586,13 @@ fn cycle(checker: &mut Checker, video: bool) {
         return stop("warning cancelled");
     }
     app.rest();
+    act(action, started);
+    false
+}
+
+/// Does what was chosen for when nobody is there, unless someone touched something just now.
+fn act(action: u32, started: u64) {
+    let app = app();
     let doing = ["sleeping", "hibernating", "locking", "turning the screen off"][action as usize];
     if app.dry_run {
         return log(&format!("WOULD BE {} NOW", doing.to_uppercase()));
@@ -673,6 +753,7 @@ impl Checker {
         let started = now_ms();
         let spawned = Command::new(beside_exe("nodoff-camera.exe"))
             .args([watch_ms.to_string(), gap_ms.to_string(), SMALLEST[app().state().get(DISTANCE) as usize].to_string()])
+            .arg(DETAIL_NEEDED.to_string())
             .args(camera_args(camera_pick().as_ref()))
             // A camera under a closed lid sees nobody, so it is not to be used.
             .args(app().lid_closed.load(SeqCst).then_some("--external"))

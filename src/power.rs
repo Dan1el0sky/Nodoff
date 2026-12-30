@@ -12,7 +12,9 @@ use windows::Win32::Security::{
     AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES,
     TOKEN_PRIVILEGES,
 };
-use windows::Win32::System::Power::{GetPwrCapabilities, SetSuspendState, SYSTEM_POWER_CAPABILITIES};
+use windows::Win32::System::Power::{
+    GetPwrCapabilities, SetSuspendState, SetThreadExecutionState, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SYSTEM_POWER_CAPABILITIES,
+};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -60,6 +62,14 @@ fn choose(modern_standby: bool, classic_sleep: bool) -> Sleep {
         Sleep::Suspend
     } else {
         Sleep::ScreenOff
+    }
+}
+
+/// Starts Windows' own screen-off and sleep countdowns again, as a key press would. Nothing stays
+/// requested afterwards, so it cannot outlive Nodoff or pass for a video keeping the screen on.
+pub fn stay_awake() {
+    unsafe {
+        SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     }
 }
 

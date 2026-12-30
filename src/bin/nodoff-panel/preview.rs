@@ -21,7 +21,7 @@ const DT: f32 = 1.0 / 120.0;
 
 fn state(mode: u32, camera: bool, since: f32, lasts: f32) -> State {
     let since = (since * 1000.0) as u64 + 100_000;
-    State { mode, camera: camera.into(), since, until: since + (lasts * 1000.0) as u64, settings: DEFAULTS, autostart: 1, screen_kept_on: 0, hint: 0, on_battery: 0, gaming: 0, camera_at: 0 }
+    State { mode, camera: camera.into(), since, until: since + (lasts * 1000.0) as u64, settings: DEFAULTS, autostart: 1, screen_kept_on: 0, hint: 0, on_battery: 0, gaming: 0, camera_at: 0, update: 0, updating: 0 }
 }
 
 pub fn run(folder: &str) -> windows::core::Result<()> {

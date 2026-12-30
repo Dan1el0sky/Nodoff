@@ -1,6 +1,6 @@
 [package]
 name = "nodoff"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Puts your PC to sleep when you are not in front of it."
 license = "GPL-3.0-only"
@@ -12,6 +12,7 @@ windows-numerics = "0.3"
 [dependencies.windows]
 version = "0.62"
 features = [
+    "Data_Json",
     "Foundation",
     "Devices_Enumeration",
     "Foundation_Collections",
@@ -27,7 +28,9 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Power",

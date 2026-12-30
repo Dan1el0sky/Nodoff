@@ -98,7 +98,7 @@ impl Drop for Feed {
 fn watch(shared: &Shared, arguments: &[String]) {
     while !shared.stop.load(SeqCst) {
         let spawned = helper()
-            .args(["10000", "100", &smallest_face().to_string(), "--show"])
+            .args(["10000", "100", &smallest_face().to_string(), &DETAIL_NEEDED.to_string(), "--show"])
             .args(arguments)
             .spawn();
         let Ok(mut child) = spawned else {

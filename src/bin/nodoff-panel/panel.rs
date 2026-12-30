@@ -29,6 +29,8 @@ const PAUSE: usize = GEAR + 1;
 const CHECK: usize = GEAR + 2;
 const QUIT: usize = GEAR + 3;
 const CLOSE: usize = GEAR + 4;
+const UPDATE: usize = GEAR + 5;
+const UPDATE_BOX: [f32; 4] = [40.0, 430.0, 260.0, 26.0];
 
 /// Where a row starts.
 fn row_top(row: usize) -> f32 {
@@ -159,6 +161,7 @@ impl Panel {
             buttons.push(button(8.0 + i as f32 * (FOOT_W + 4.0), FOOT_Y, FOOT_W, 36.0));
         }
         buttons.push(button(298.0, 12.0, 28.0, 28.0));
+        buttons.push(button(UPDATE_BOX[0], UPDATE_BOX[1], UPDATE_BOX[2], UPDATE_BOX[3]));
         let mut panel = Panel {
             open: Spring::new(0.45, 1500.0, 74.0),
             closing: false,
@@ -191,6 +194,11 @@ impl Panel {
         panel.open.t = 1.0;
         panel.finder.punch.u = 2.6;
         panel
+    }
+
+    /// Whether the update button is there to be pressed. The lid notice goes first.
+    fn offers_update(&self) -> bool {
+        self.state.update != 0 && self.state.updating != UPDATE_DOWNLOADING && !self.state.lid_paused()
     }
 
     pub fn close(&mut self) {
@@ -339,6 +347,7 @@ impl Panel {
             || (self.row_on.v > 0.01 && !self.row_y.settled())
             || self.nudges.iter().any(|s| !s.settled())
             || self.buttons[..GEAR].iter().any(busy)
+            || busy(&self.buttons[UPDATE])
             || self.values.iter().any(Odo::moving)
             || self.words.iter().any(Swap::moving)
             || self.total.moving()
@@ -360,12 +369,14 @@ impl Panel {
             | u64::from(self.state.on_battery) << 16
             | u64::from(self.state.get(ACTION)) << 24
             | u64::from(self.state.lid_paused()) << 32
+            | u64::from(self.state.update) << 33
+            | u64::from(self.state.updating) << 60
     }
 
     fn at(&self, x: f32, y: f32) -> Option<usize> {
-        self.buttons.iter().position(|b| {
+        self.buttons.iter().enumerate().position(|(i, b)| {
             let [bx, by, w, h] = b.rect;
-            x >= bx && x < bx + w && y >= by && y < by + h
+            (i != UPDATE || self.offers_update()) && x >= bx && x < bx + w && y >= by && y < by + h
         })
     }
 
@@ -428,6 +439,7 @@ impl Panel {
             }
             PAUSE => Some((CMD_PAUSE, 0)),
             CHECK => Some((CMD_CHECK, 0)),
+            UPDATE => Some((CMD_UPDATE, 0)),
             QUIT => {
                 self.close();
                 Some((CMD_QUIT, 0))
@@ -592,6 +604,11 @@ impl Panel {
             c.fill(0.0, 465.0, WIDTH, 1.0, 0.0, p.line);
             return;
         }
+        if self.state.update != 0 {
+            self.update_button(c, p);
+            c.fill(0.0, 465.0, WIDTH, 1.0, 0.0, p.line);
+            return;
+        }
         let before = format!("{} about", action_words(self.state.get(ACTION)).1);
         let after_text = if self.state.on_battery != 0 && self.state.settings[BATTERY] != 0 {
             "after you leave, on battery"
@@ -606,6 +623,21 @@ impl Panel {
         c.text(after_text, Font::Small, x + a + b + 8.0, 443.0, p.mute);
 
         c.fill(0.0, 465.0, WIDTH, 1.0, 0.0, p.line);
+    }
+
+    fn update_button(&self, c: &mut Canvas, p: &Palette) {
+        let button = &self.buttons[UPDATE];
+        let [x, y, w, h] = button.rect;
+        let hover = button.hover.v.clamp(0.0, 1.0);
+        let label = match self.state.updating {
+            UPDATE_DOWNLOADING => "Downloading the update...".into(),
+            UPDATE_FAILED => "Update failed. Try again".into(),
+            _ => format!("Update to {}", version_text(self.state.update)),
+        };
+        c.zoom(button.press.v, x + w / 2.0, y + h / 2.0);
+        c.fill(x, y, w, h, h / 2.0, p.raise.alpha(0.6 + 0.4 * hover));
+        c.text(&label, Font::SmallBold, x + (w - c.measure(&label, Font::SmallBold)) / 2.0, y + h / 2.0, p.text);
+        c.zoom(1.0, 0.0, 0.0);
     }
 
     fn foot(&self, c: &mut Canvas, p: &Palette) {

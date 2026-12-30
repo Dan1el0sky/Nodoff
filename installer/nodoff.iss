@@ -34,6 +34,7 @@ Source: "..\target\release\nodoff.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\nodoff-camera.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\nodoff-panel.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\nodoff-camera-test.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\nodoff-update.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -45,6 +46,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\nodoff.exe"; Description: "Start Nodoff"; Flags: nowait postinstall skipifsilent
+; An update installs silently, and starts Nodoff again by itself.
+Filename: "{app}\nodoff.exe"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
 Filename: "{app}\nodoff.exe"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitNodoff"
@@ -54,11 +57,30 @@ Filename: "{app}\nodoff.exe"; Parameters: "--quit"; Flags: runhidden waituntilte
 Type: filesandordirs; Name: "{localappdata}\Nodoff"
 
 [Code]
+var
+  QuitIt, Installed: Boolean;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then
+    Installed := True;
+end;
+
+// A silent update that did not finish must not leave Nodoff closed.
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+begin
+  if QuitIt and WizardSilent and not Installed then
+    Exec(ExpandConstant('{app}\nodoff.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
-  if FileExists(ExpandConstant('{app}\nodoff.exe')) then
+  QuitIt := FileExists(ExpandConstant('{app}\nodoff.exe'));
+  if QuitIt then
     Exec(ExpandConstant('{app}\nodoff.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;

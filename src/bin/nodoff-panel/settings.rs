@@ -15,7 +15,7 @@ use crate::window::{Dirty, Scene};
 use crate::{cameras, power};
 
 pub const WIDTH: f32 = 400.0;
-pub const HEIGHT: f32 = 468.0;
+pub const HEIGHT: f32 = 508.0;
 const ROW: f32 = 40.0;
 const TOP: f32 = 110.0;
 
@@ -27,6 +27,7 @@ const SEPARATE: u32 = 5;
 const TEST: u32 = 6;
 const SETUP: u32 = 7;
 const PLAYING: u32 = 8;
+const UPDATING: u32 = 9;
 /// Arrow pairs: the left one, with the right one after it.
 const ACTION_ROW: u32 = 10;
 const CAMERA_ROW: u32 = 12;
@@ -261,6 +262,10 @@ impl Scene for Settings {
                 let on = self.values.get(GAMING) == 0;
                 self.values.set(GAMING, on.into());
             }
+            UPDATING => {
+                let on = self.values.get(UPDATES) == 0;
+                self.values.set(UPDATES, on.into());
+            }
             SEPARATE => {
                 let on = self.values.get(BATTERY) == 0;
                 self.values.set(BATTERY, on.into());
@@ -329,7 +334,10 @@ impl Scene for Settings {
             let middle = self.row(c, p, 4, "Start with Windows");
             self.ui.toggle(c, p, SIGN_IN, WIDTH - 64.0, middle, self.values.signs_in());
 
-            let y = TOP + 5.0 * ROW + 10.0;
+            let middle = self.row(c, p, 5, "Check for updates");
+            self.ui.toggle(c, p, UPDATING, WIDTH - 64.0, middle, self.values.get(UPDATES) != 0);
+
+            let y = TOP + 6.0 * ROW + 10.0;
             c.fill(24.0, y, WIDTH - 48.0, 1.0, 0.0, p.line);
             self.ui.button(c, p, TEST, [24.0, y + 12.0, WIDTH - 48.0, 34.0], "Test the camera");
             self.ui.button(c, p, SETUP, [24.0, y + 54.0, WIDTH - 48.0, 34.0], "Run setup again");

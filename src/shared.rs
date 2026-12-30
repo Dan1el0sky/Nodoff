@@ -33,6 +33,36 @@ pub const CMD_TEST: usize = 5;
 pub const CMD_SET: usize = 10;
 /// Open the settings window: sent when Nodoff is started while already running.
 pub const CMD_OPEN: usize = 6;
+/// Download and install the newer release.
+pub const CMD_UPDATE: usize = 7;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const UPDATE_DOWNLOADING: u32 = 1;
+pub const UPDATE_FAILED: u32 = 2;
+
+/// "1.2.3", with or without a leading v, as one number that compares like a version.
+pub fn version_number(text: &str) -> Option<u32> {
+    let mut parts = text.strip_prefix('v').unwrap_or(text).split('.').map(|p| p.parse::<u32>().ok().filter(|&n| n < 1000));
+    let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then(|| major * 1_000_000 + minor * 1000 + patch)
+}
+
+pub fn version_text(number: u32) -> String {
+    format!("{}.{}.{}", number / 1_000_000, number / 1000 % 1000, number % 1000)
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        assert!(version_number("v1.10.0") > version_number("1.9.9"));
+        assert_eq!(version_number("v1.2.3").map(version_text).as_deref(), Some("1.2.3"));
+        assert_eq!(version_number("1.2"), None);
+        assert_eq!(version_number("1.2.3-beta"), None);
+    }
+}
 
 pub const SETTINGS_CLASS: PCWSTR = w!("NodoffSettings");
 pub const SETUP_CLASS: PCWSTR = w!("NodoffSetup");
@@ -91,6 +121,10 @@ pub const UNAVAILABLE: u32 = 7;
 /// close by, normal, far back.
 pub const SMALLEST: [u32; 3] = [80, 55, 40];
 
+/// The share of a picture, in thousandths, that has to hold fine detail for it to count as showing
+/// something. Anything covering the lens is out of focus and has next to none.
+pub const DETAIL_NEEDED: u64 = 5;
+
 /// What to ask of someone the camera sees but cannot count.
 pub const CAMERA_BUILT_IN: u32 = 1;
 pub const CAMERA_PLUGGED_IN: u32 = 2;
@@ -122,15 +156,17 @@ pub const BATTERY_ACTION: usize = 13;
 pub const DISTANCE: usize = 14;
 /// Stop looking while a game is in front.
 pub const GAMING: usize = 15;
-pub const COUNT: usize = 16;
-pub const DEFAULTS: [u32; COUNT] = [30, 120, 10, 1, 1, 1, 0, 0, 0, 60, 10, 0, 1, 0, 1, 1];
+/// Whether to ask GitHub for newer releases.
+pub const UPDATES: usize = 16;
+pub const COUNT: usize = 17;
+pub const DEFAULTS: [u32; COUNT] = [30, 120, 10, 1, 1, 1, 0, 0, 0, 60, 10, 0, 1, 0, 1, 1, 1];
 pub const KEYS: [&str; COUNT] = [
     "every", "video", "warn", "dim", "show", "video_dim", "video_show", "action", "battery", "battery_every",
-    "battery_warn", "battery_show", "battery_dim", "battery_action", "distance", "gaming",
+    "battery_warn", "battery_show", "battery_dim", "battery_action", "distance", "gaming", "updates",
 ];
 pub const CHOICES: [&[u32]; COUNT] = [
     &[15, 30, 60, 120], &[60, 120, 300], &[5, 10, 20], &[0, 1, 2], &[0, 1], &[0, 1, 2], &[0, 1], &[0, 1, 2, 3],
-    &[0, 1], &[15, 30, 60, 120, 300], &[5, 10, 20], &[0, 1], &[0, 1, 2], &[0, 1, 2, 3], &[0, 1, 2], &[0, 1],
+    &[0, 1], &[15, 30, 60, 120, 300], &[5, 10, 20], &[0, 1], &[0, 1, 2], &[0, 1, 2, 3], &[0, 1, 2], &[0, 1], &[0, 1],
 ];
 
 pub const ACTION_SLEEP: u32 = 0;
@@ -165,6 +201,10 @@ pub struct State {
     pub gaming: u32,
     /// Where the camera last used is: a CAMERA_ value.
     pub camera_at: u32,
+    /// A newer release, as version_number gives it, or 0.
+    pub update: u32,
+    /// An UPDATE_ value while installing it, or 0.
+    pub updating: u32,
 }
 
 impl State {

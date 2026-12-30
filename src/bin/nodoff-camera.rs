@@ -60,6 +60,17 @@ const WIDTH: u32 = 640;
 /// The infrared camera lights the scene itself, so this does not apply to it.
 const DIMMEST: u64 = 35;
 const FLATTEST: f64 = 12.0;
+/// How much of any picture, in thousandths, has to hold fine detail for it to show anything.
+/// Whatever covers a lens is far out of focus, so it gives black or a smooth blur, of any
+/// brightness. The tray program can pass its own figure.
+const DETAIL: u64 = 5;
+/// A break in the light this large between neighbouring points is detail.
+const KINK: i32 = 8;
+/// "Nobody" rests on at least this many pictures that differ from each other.
+const PICTURES: u32 = 3;
+/// The live view waits for this many in a row before it takes a picture for a still one, or takes
+/// black for more than an infrared lamp blinking.
+const STILL: u32 = 10;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Choice {
@@ -114,6 +125,7 @@ fn main() {
     let watch = Duration::from_millis(numbers.first().copied().unwrap_or(1500).min(10_000));
     let gap = Duration::from_millis(numbers.get(1).copied().unwrap_or(0));
     let smallest = numbers.get(2).copied().unwrap_or(80) as f32;
+    let needed = numbers.get(3).copied().unwrap_or(DETAIL);
 
     // Never leave the camera on if a call hangs: ending the process releases it.
     std::thread::spawn(|| {
@@ -126,7 +138,7 @@ fn main() {
     } else if probe {
         find_cameras().map(|sources| if sources.iter().any(Source::sees_past_the_lid) { FACE } else { NOBODY })
     } else {
-        check(watch, gap, smallest, choice, name.as_deref(), external)
+        check(watch, gap, smallest, needed, choice, name.as_deref(), external)
     };
     match done {
         Ok(code) => exit(code),
@@ -151,7 +163,7 @@ fn print_cameras() -> Result<i32> {
     Ok(0)
 }
 
-fn check(watch: Duration, gap: Duration, smallest: f32, mut choice: Choice, name: Option<&str>, external: bool) -> Result<i32> {
+fn check(watch: Duration, gap: Duration, smallest: f32, needed: u64, mut choice: Choice, name: Option<&str>, external: bool) -> Result<i32> {
     let mut sources = find_cameras()?;
     if external {
         // Before anything else, so that no fallback can reach a camera under the lid.
@@ -181,7 +193,7 @@ fn check(watch: Duration, gap: Duration, smallest: f32, mut choice: Choice, name
         // Said before opening, so the island can go to the right screen while the camera starts.
         println!("USING {}", if source.external || source.software { "outside" } else { "inside" });
         match open(source) {
-            Ok(camera) => return look(camera, watch, gap, smallest),
+            Ok(camera) => return look(camera, watch, gap, smallest, needed),
             Err(error) => failure = Some(error),
         }
     }
@@ -219,7 +231,7 @@ fn open(source: &Source) -> Result<Camera> {
     Ok(Camera { capture, reader, infrared: source.infrared })
 }
 
-fn look(camera: Camera, watch: Duration, gap: Duration, smallest: f32) -> Result<i32> {
+fn look(camera: Camera, watch: Duration, gap: Duration, smallest: f32, needed: u64) -> Result<i32> {
     let Camera { capture, reader, infrared } = camera;
     let detector = FaceDetector::CreateAsync()?.join()?;
 
@@ -231,6 +243,9 @@ fn look(camera: Camera, watch: Duration, gap: Duration, smallest: f32) -> Result
     let mut far = None;
     let (mut told, mut hinted_at) = ("", None::<Instant>);
     let mut received = 0u32;
+    // A "no camera" picture is one still image; a real sensor's noise never repeats itself.
+    let (mut last_picture, mut repeats, mut still, mut black) = (None, 0u32, 0u32, 0u32);
+    let (mut dullest, mut sharpest) = (u64::MAX, 0u64);
     let show = std::env::args().any(|a| a == "--show");
 
     while (show || face.is_none()) && watching.elapsed() < watch {
@@ -258,6 +273,18 @@ fn look(camera: Camera, watch: Duration, gap: Duration, smallest: f32) -> Result
         let mut gray = SoftwareBitmap::Convert(&video.SoftwareBitmap()?, BitmapPixelFormat::Gray8)?;
         let mut width = gray.PixelWidth()? as u32;
         let mut pixels = copy_pixels(&gray)?;
+        let picture = hash(&pixels);
+        let repeated = last_picture.replace(picture) == Some(picture);
+        still = if repeated { still + 1 } else { 0 };
+        if repeated {
+            repeats += 1;
+            // The live view still wants it.
+            if !show {
+                frame.Close()?;
+                sleep(Duration::from_millis(20));
+                continue;
+            }
+        }
         // A large webcam picture is shrunk: quicker to search, and face sizes stay comparable.
         let by = (width / WIDTH).max(1) as usize;
         if by > 1 {
@@ -270,13 +297,16 @@ fn look(camera: Camera, watch: Duration, gap: Duration, smallest: f32) -> Result
         // A completely black lit frame means the camera is covered or blocked. A webcam's counts
         // as too dark to tell.
         if mean > 0 || !infrared {
+            black = 0;
             let contrast = spread(&pixels, mean);
             richest = richest.max(contrast);
-            let readable = readable(infrared, mean, contrast);
-            if readable {
-                analysed += 1;
-            } else {
-                dim += 1;
+            let fine = detail(&pixels, width as usize);
+            (dullest, sharpest) = (dullest.min(fine), sharpest.max(fine));
+            let readable = fine >= needed && readable(infrared, mean, contrast);
+            match (repeated, readable) {
+                (true, _) => {}
+                (false, true) => analysed += 1,
+                (false, false) => dim += 1,
             }
             let smallest = smallest * width as f32 / WIDTH as f32;
             // The best face in the picture decides: one that counts, else a far one, else a part.
@@ -311,7 +341,14 @@ fn look(camera: Camera, watch: Duration, gap: Duration, smallest: f32) -> Result
                 println!("SAW {saw}");
             }
             if show {
-                send(&pixels, width as usize, best, !readable, infrared);
+                send(&pixels, width as usize, best, !readable || still >= STILL, infrared);
+            }
+        } else if show {
+            // Pitch black from the infrared camera, over and over: the live view must say so,
+            // not wait. Now and then it is only the lamp being off.
+            black += 1;
+            if black >= STILL {
+                send(&pixels, width as usize, None, true, infrared);
             }
         }
         frame.Close()?;
@@ -327,14 +364,53 @@ fn look(camera: Camera, watch: Duration, gap: Duration, smallest: f32) -> Result
     let distant = far.map_or(String::new(), |p| format!(" too-far={p}"));
     let which = if infrared { "infrared" } else { "webcam" };
     println!(
-        "face={size}{cut}{distant} received={received} frames={analysed} dim={dim} brightness={brightest} contrast={richest:.0} camera={which}"
+        "face={size}{cut}{distant} received={received} frames={analysed} dim={dim} brightness={brightest} contrast={richest:.0} detail={}-{sharpest} repeated={repeats} camera={which}",
+        dullest.min(sharpest)
     );
     Ok(match face {
         Some(_) => FACE,
-        None if analysed > 0 => NOBODY,
-        None if dim > 0 => DARK,
-        None => FAILED,
+        None => without_a_face(analysed, dim, received),
     })
+}
+
+/// What a look that found no face amounts to. "Nobody" is what puts the PC to sleep, so it takes
+/// several different pictures that show something. Up to two that do not may go with each one that
+/// does: a camera warming up, or a lamp blinking, gives those.
+fn without_a_face(readable: u32, unreadable: u32, received: u32) -> i32 {
+    if readable >= PICTURES && 2 * readable > unreadable {
+        NOBODY
+    } else if received > 0 {
+        DARK
+    } else {
+        FAILED
+    }
+}
+
+fn hash(pixels: &[u8]) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hasher::write(&mut hasher, pixels);
+    std::hash::Hasher::finish(&hasher)
+}
+
+/// How much of a picture holds fine detail, in thousandths. It is shrunk first, which averages the
+/// sensor's noise away, then each point is compared with the two beside it: a smooth ramp of light
+/// scores nothing however bright, and an edge does.
+fn detail(pixels: &[u8], width: usize) -> u64 {
+    let (small, w, h) = shrink(pixels, width, (width / 160).max(1));
+    if w < 3 || h < 3 {
+        return 0;
+    }
+    let mut sharp = 0;
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let at = y * w + x;
+            let twice = 2 * i32::from(small[at]);
+            let across = twice - i32::from(small[at - 1]) - i32::from(small[at + 1]);
+            let down = twice - i32::from(small[at - w]) - i32::from(small[at + w]);
+            sharp += u64::from(across.abs() > KINK) + u64::from(down.abs() > KINK);
+        }
+    }
+    sharp * 1000 / (2 * ((w - 2) * (h - 2)) as u64)
 }
 
 /// Whether "no face" in a picture like this means that nobody is there.
@@ -563,6 +639,57 @@ mod tests {
         let room: Vec<u8> = (0..1000).map(|i| 60 + (i % 100) as u8).collect();
         assert!(readable(false, 110, spread(&room, 110)));
         assert!(readable(true, 12, 2.0));
+    }
+
+    /// A made-up 640 by 360 picture: a brightness for each point, plus a sensor's noise.
+    fn picture(noise: u32, level: impl Fn(usize, usize) -> u32) -> Vec<u8> {
+        let mut seed = 7u32;
+        (0..640 * 360)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (level(i % 640, i / 640) + (seed >> 16) % (noise + 1)).min(255) as u8
+            })
+            .collect()
+    }
+
+    /// A wall with a window, a picture and the back of a chair.
+    fn room(x: usize, y: usize, wall: u32, step: u32) -> u32 {
+        match (x, y) {
+            (60..=220, 40..=170) => wall + 2 * step,
+            (400..=520, 60..=140) => wall + step,
+            (250..=390, 200..=360) => wall.saturating_sub(step),
+            _ => wall,
+        }
+    }
+
+    #[test]
+    fn a_covered_lens_shows_no_detail() {
+        let covered = [
+            picture(6, |_, _| 2),
+            picture(8, |x, _| 110 - (x as u32) / 8),
+            picture(8, |x, y| 420u32.saturating_sub((x as u32 + 2 * y as u32) / 2)),
+        ];
+        for shown in covered {
+            assert!(detail(&shown, 640) < DETAIL);
+        }
+    }
+
+    #[test]
+    fn a_room_shows_detail_even_when_dim() {
+        assert!(detail(&picture(8, |x, y| room(x, y, 90, 50)), 640) >= DETAIL);
+        assert!(detail(&picture(6, |x, y| room(x, y, 25, 14)), 640) >= DETAIL);
+    }
+
+    #[test]
+    fn nobody_takes_several_different_pictures_that_show_something() {
+        assert_eq!(without_a_face(18, 0, 35), NOBODY);
+        assert_eq!(without_a_face(9, 9, 35), NOBODY);
+        assert_eq!(without_a_face(3, 3, 12), NOBODY);
+        assert_eq!(without_a_face(1, 0, 1), DARK);
+        // A still image, seen eighteen times, is one picture.
+        assert_eq!(without_a_face(1, 0, 18), DARK);
+        assert_eq!(without_a_face(3, 15, 35), DARK);
+        assert_eq!(without_a_face(0, 0, 0), FAILED);
     }
 
     #[test]

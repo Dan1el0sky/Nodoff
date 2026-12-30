@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::process::{Child, Command};
 use std::sync::atomic::Ordering::SeqCst;
 
-use windows::core::{w, PCWSTR};
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -24,6 +24,8 @@ use crate::shared::*;
 use crate::{app, beside_exe, WM_STATE_CHANGED};
 
 const WM_TRAY: u32 = WM_APP + 2;
+/// Sent by the loop: there is a newer release to tell about.
+const WM_ANNOUNCE: u32 = WM_APP + 4;
 const ANIMATION: usize = 1;
 const HOUSEKEEPING: usize = 2;
 const WTS_SESSION_LOCK: u32 = 7;
@@ -213,6 +215,39 @@ fn notify(window: HWND, message: NOTIFY_ICON_MESSAGE, look: &Look) {
     }
 }
 
+/// Called by the loop, from its own thread.
+pub fn announce(window: HWND) {
+    unsafe {
+        let _ = PostMessageW(Some(window), WM_ANNOUNCE, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// A Windows notification about the newer release. Clicking it opens the panel.
+fn balloon(window: HWND) {
+    let version = app().state().update;
+    if version == 0 {
+        return;
+    }
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: 1,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO,
+        ..Default::default()
+    };
+    let title = format!("Nodoff {} is available", version_text(version));
+    for (to, from) in data.szInfoTitle.iter_mut().zip(title.encode_utf16()) {
+        *to = from;
+    }
+    for (to, from) in data.szInfo.iter_mut().zip("Click here to update.".encode_utf16()) {
+        *to = from;
+    }
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+}
+
 /// Called as the mouse goes down on the icon. That takes the focus away from an open panel,
 /// which may be gone already by the time the button comes up.
 fn note_press(tray: &mut Tray) {
@@ -251,6 +286,14 @@ fn menu(window: HWND) {
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Paused: lid closed, no external camera"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         }
+        let state = app().state();
+        if state.update != 0 {
+            let downloading = state.updating == UPDATE_DOWNLOADING;
+            let label = if downloading { "Downloading the update...".into() } else { format!("Update to {}", version_text(state.update)) };
+            let flags = if downloading { MF_STRING | MF_GRAYED } else { MF_STRING };
+            let _ = AppendMenuW(menu, flags, CMD_UPDATE, &HSTRING::from(label));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        }
         let _ = AppendMenuW(menu, MF_STRING, CMD_CHECK, w!("Check now"));
         let pause = if app().is_paused() { w!("Resume") } else { w!("Pause for 1 hour") };
         let _ = AppendMenuW(menu, MF_STRING, CMD_PAUSE, pause);
@@ -276,6 +319,13 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 TRAY.with_borrow_mut(|t| t.as_mut().map(note_press));
             } else if event == NIN_SELECT || event == NIN_SELECT | NINF_KEY {
                 TRAY.with_borrow_mut(|t| t.as_mut().map(toggle_panel));
+            } else if event == NIN_BALLOONUSERCLICK {
+                TRAY.with_borrow_mut(|t| {
+                    if let Some(tray) = t {
+                        tray.closing_click = false;
+                        toggle_panel(tray);
+                    }
+                });
             } else if event == WM_CONTEXTMENU {
                 menu(window);
             }
@@ -294,6 +344,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         WM_DEVICECHANGE if w.0 == DBT_DEVNODES_CHANGED as usize => {
             app().devices_changed();
             LRESULT(1)
+        }
+        WM_ANNOUNCE => {
+            balloon(window);
+            LRESULT(0)
         }
         WM_FROM_PANEL => {
             app().command(w.0, l.0 as u32);

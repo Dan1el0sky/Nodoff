@@ -33,6 +33,8 @@ const NEXT: u32 = 3;
 const SIGN_IN: u32 = 4;
 const TIMING: u32 = 10;
 const CAMERAS: u32 = 40;
+/// How long there has to be nothing to see before it counts as covered. Cameras start out black.
+const COVERED_AFTER: f32 = 1.5;
 const TIMING_ROWS: [(usize, &str); 4] =
     [(EVERY, "Check for you every"), (WARN, "Warning countdown"), (ACTION, "If you walk away"), (DISTANCE, "Sitting distance")];
 
@@ -55,6 +57,8 @@ pub struct Setup {
     live: bool,
     feed: Option<Feed>,
     picture: Option<Arc<Frame>>,
+    /// Seconds for which the picture has had nothing in it.
+    unseen: f32,
     closing: bool,
     changed: bool,
     /// A new picture or a new line under it.
@@ -88,6 +92,7 @@ impl Setup {
             live: false,
             feed: None,
             picture,
+            unseen: 0.0,
             closing: false,
             changed: true,
             fresh: false,
@@ -138,6 +143,42 @@ impl Setup {
         (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
     }
 
+    fn covered(&self) -> bool {
+        self.unseen >= COVERED_AFTER
+    }
+
+    /// Drawn over the picture: a camera struck through, and what to do about it.
+    fn cover_notice(&self, c: &mut Canvas, p: &Palette) {
+        let [x, y, w, h] = VIEW;
+        c.fill(x, y, w, h, 14.0, Rgba(0.06, 0.06, 0.07, 0.94));
+        let (white, faint) = (Rgba(1.0, 1.0, 1.0, 1.0), Rgba(1.0, 1.0, 1.0, 0.65));
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0 - 30.0);
+        c.stroke(
+            &[
+                Seg::Move(cx - 26.0, cy - 16.0),
+                Seg::Line(cx - 13.0, cy - 16.0),
+                Seg::Line(cx - 8.0, cy - 24.0),
+                Seg::Line(cx + 8.0, cy - 24.0),
+                Seg::Line(cx + 13.0, cy - 16.0),
+                Seg::Line(cx + 26.0, cy - 16.0),
+                Seg::Quad(cx + 34.0, cy - 16.0, cx + 34.0, cy - 8.0),
+                Seg::Line(cx + 34.0, cy + 18.0),
+                Seg::Quad(cx + 34.0, cy + 26.0, cx + 26.0, cy + 26.0),
+                Seg::Line(cx - 26.0, cy + 26.0),
+                Seg::Quad(cx - 34.0, cy + 26.0, cx - 34.0, cy + 18.0),
+                Seg::Line(cx - 34.0, cy - 8.0),
+                Seg::Quad(cx - 34.0, cy - 16.0, cx - 26.0, cy - 16.0),
+            ],
+            2.5,
+            white,
+        );
+        c.circle(cx, cy + 5.0, 11.0, 2.5, white);
+        c.stroke(&[Seg::Move(cx - 36.0, cy - 30.0), Seg::Line(cx + 36.0, cy + 36.0)], 3.5, p.amber);
+        for (text, font, down, color) in [("Uncover your camera", Font::Title, 66.0, white), ("Or add some light, if the room is dark.", Font::Body, 92.0, faint)] {
+            c.text(text, font, cx - c.measure(text, font) / 2.0, cy + down, color);
+        }
+    }
+
     /// What the camera step says under the picture, and whether it is good news.
     fn verdict(&self) -> (&'static str, bool) {
         if self.listed && self.cameras.is_empty() {
@@ -149,7 +190,7 @@ impl Setup {
         let fresh = self.picture.as_ref().filter(|f| !self.live || f.at.elapsed().as_secs() < 2);
         match fresh {
             None => ("Starting the camera. Allow it if asked.", false),
-            Some(f) if f.face.is_none() && f.dark => ("Too dark to tell. Add some light.", false),
+            Some(f) if f.face.is_none() && f.dark && self.covered() => ("Camera covered, or the room is very dark", false),
             Some(f) if f.face.is_none() => ("Looking for your face", false),
             Some(f) if f.kind == 1 => ("Sees you", true),
             Some(f) if f.kind == 2 => ("Come a little closer", false),
@@ -188,6 +229,9 @@ impl Setup {
         c.fill(x, y, w, h, 14.0, Rgba(0.0, 0.0, 0.0, 1.0));
         if let Some(picture) = &self.picture {
             c.picture(&picture.pixels, (picture.width, picture.height), x, y, w, h, 14.0);
+        }
+        if self.covered() {
+            self.cover_notice(c, p);
         }
 
         let (verdict, good) = self.verdict();
@@ -337,6 +381,14 @@ impl Scene for Setup {
         } else if self.feed.is_some() {
             self.feed = None;
             self.picture = None;
+        }
+
+        let nothing = self.step == 1
+            && self.picture.as_ref().is_some_and(|f| f.face.is_none() && f.dark && (!self.live || f.at.elapsed().as_secs() < 2));
+        let was = self.covered();
+        self.unseen = if nothing { self.unseen + dt } else { 0.0 };
+        if was != self.covered() {
+            self.fresh = true;
         }
 
         let said = self.verdict().0;
