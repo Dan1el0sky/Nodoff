@@ -333,7 +333,8 @@ fn run(island: bool) -> Result<()> {
                         notch.island.finish();
                     }
                     if role == Role::Full {
-                        dim[i] = notch.island.dim.v;
+                        // Never below the shared one, so a screen that takes over the popup does not flash.
+                        dim[i] = notch.island.dim.v.max(others.dim.v);
                     }
                     let draw = !notch.shown || moved || notch.island.changed() || !notch.island.dim.settled();
                     if draw {
