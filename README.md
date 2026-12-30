@@ -11,10 +11,10 @@
 Nodoff is a small Windows tray app. When you stop touching the keyboard and mouse, it takes a quick look through your camera. If you are there, nothing happens. If nobody is, it warns you for a few seconds and then puts the PC to sleep.
 
 <p align="center">
-  <img src="docs/warning.png" width="420" alt="The warning at the top of the screen, counting down to sleep">
+  <img src="docs/warning.png" width="100%" alt="The warning: Still nobody, sleeping in 9 s, press a key to stay">
 </p>
 <p align="center">
-  <img src="docs/panel.png" width="340" alt="The settings panel">
+  <img src="docs/panel.png" width="100%" alt="The panel that opens from the tray icon">
 </p>
 
 ## Install
@@ -24,10 +24,6 @@ Download `Nodoff-Setup-x.y.z.exe` from [Releases](../../releases) and run it. It
 The installer is not code-signed, so Windows SmartScreen may say it "protected your PC". Choose **More info**, then **Run anyway**. Some antivirus programs also ask before a new program may use the camera; Nodoff's camera program is `nodoff-camera.exe`.
 
 On the first start a short setup opens: pick your camera (with a live view, so you can see it found you), set the timing, and see where the icon lives.
-
-<p align="center">
-  <img src="docs/setup.png" width="420" alt="The camera step of the setup, with a drawn stand-in picture">
-</p>
 
 After that, look for the viewfinder icon by the clock (it may be under the **^** arrow). Click it for the panel, or right-click for the menu.
 
