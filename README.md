@@ -6,6 +6,8 @@
 
 <p align="center">Your PC nods off when you walk away.</p>
 
+<p align="center"><b>Lightweight: uses under 1 MB of RAM while idle.</b> (<a href="#how-light-it-is">measurements</a>)</p>
+
 Nodoff is a small Windows tray app. When you stop touching the keyboard and mouse, it takes a quick look through your camera. If you are there, nothing happens. If nobody is, it warns you for a few seconds and then puts the PC to sleep.
 
 <p align="center">
@@ -49,7 +51,7 @@ Measured on one Windows 11 laptop.
 
 **Idle in the tray**, which is nearly all of the time:
 
-| | |
+| Measure | While idle |
 |---|---|
 | Memory, as Task Manager shows it | 0.2 to 0.7 MB |
 | Memory including pages shared with other programs | under 3 MB |
@@ -59,7 +61,7 @@ Measured on one Windows 11 laptop.
 
 **During a check**, which only happens once you have stopped typing and moving the mouse:
 
-| | Memory at its peak | Processor time | Runs for |
+| Step | Memory at its peak | Processor time | Runs for |
 |---|---|---|---|
 | Looking for you (camera) | about 18 MB | about 0.25 s | 1.1 s |
 | The popup, if it is on | about 5 MB | about 0.2 s | 2.5 s |
