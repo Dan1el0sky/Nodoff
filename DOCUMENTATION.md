@@ -249,6 +249,7 @@ The installer is not code-signed, so SmartScreen warns.
 | 1.0.0 | First release: infrared or webcam, warning, settings, setup, pause while gaming |
 | 1.1.0 | Several screens, closed lid, virtual cameras only when picked, version in settings |
 | 1.2.0 | Stays awake while seen, self-update, covered and "camera off" pictures no longer read as nobody |
+| 1.3.0 | Other displays can be kept for the warning only |
 
 ## 11. Known limits and untested
 
