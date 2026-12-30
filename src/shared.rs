@@ -158,15 +158,17 @@ pub const DISTANCE: usize = 14;
 pub const GAMING: usize = 15;
 /// Whether to ask GitHub for newer releases.
 pub const UPDATES: usize = 16;
-pub const COUNT: usize = 17;
-pub const DEFAULTS: [u32; COUNT] = [30, 120, 10, 1, 1, 1, 0, 0, 0, 60, 10, 0, 1, 0, 1, 1, 1];
+/// Whether the screens without the popup join every check, or only the warning.
+pub const OTHERS: usize = 17;
+pub const COUNT: usize = 18;
+pub const DEFAULTS: [u32; COUNT] = [30, 120, 10, 1, 1, 1, 0, 0, 0, 60, 10, 0, 1, 0, 1, 1, 1, 1];
 pub const KEYS: [&str; COUNT] = [
     "every", "video", "warn", "dim", "show", "video_dim", "video_show", "action", "battery", "battery_every",
-    "battery_warn", "battery_show", "battery_dim", "battery_action", "distance", "gaming", "updates",
+    "battery_warn", "battery_show", "battery_dim", "battery_action", "distance", "gaming", "updates", "other_displays",
 ];
 pub const CHOICES: [&[u32]; COUNT] = [
     &[15, 30, 60, 120], &[60, 120, 300], &[5, 10, 20], &[0, 1, 2], &[0, 1], &[0, 1, 2], &[0, 1], &[0, 1, 2, 3],
-    &[0, 1], &[15, 30, 60, 120, 300], &[5, 10, 20], &[0, 1], &[0, 1, 2], &[0, 1, 2, 3], &[0, 1, 2], &[0, 1], &[0, 1],
+    &[0, 1], &[15, 30, 60, 120, 300], &[5, 10, 20], &[0, 1], &[0, 1, 2], &[0, 1, 2, 3], &[0, 1, 2], &[0, 1], &[0, 1], &[0, 1],
 ];
 
 pub const ACTION_SLEEP: u32 = 0;

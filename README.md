@@ -43,7 +43,7 @@ After that, look for the viewfinder icon by the clock (it may be under the **^**
 
 It checks less often while a video keeps the screen on. While it can see you, it holds back Windows' own screen-off and sleep timers, so sitting still to read doesn't put the PC to sleep. With the lid closed it carries on only with an ordinary webcam plugged in from outside, and otherwise pauses and says so in the panel. The everyday times are in the panel.
 
-With several displays, dimming covers them all. With a camera built into the laptop, the warning shows on the laptop's screen and the others say to look there. With a plug-in camera it shows on the main one.
+With several displays, dimming covers them all. With a camera built into the laptop, the popup shows on the laptop's screen and the others say to look there. With a plug-in camera it shows on the main one. **Show on other displays** behind the gear can keep the other displays out of ordinary checks, so that they show and dim only for the warning.
 
 ## How light it is
 
@@ -79,6 +79,7 @@ The gear on the panel opens the rest:
 - **If you walk away:** sleep, hibernate, lock, or turn the screen off. Only what your PC can do is offered.
 - **On battery:** optionally use different timing, popup, dimming and action while unplugged.
 - **Camera** and **sitting distance**.
+- **Show on other displays:** **Every check** (the default), or **Warning only** to leave the other displays alone until the warning. It covers both the message and the dimming, which still follows **Dim the screen**.
 - **Pause while gaming** (on by default): no checks while the window in front is a game. That means one Windows has recognised as a game, one in a Steam, Epic or Xbox game folder, or anything in exclusive full screen. Full screen video normally does not count. If you walk away and leave a game in front, the PC stays awake.
 - **Check for updates** (on by default): a notification when there is a newer release, and an **Update** button in the panel. Nothing is downloaded or installed until you press it. The installer is checked against the checksum GitHub publishes for it.
 - **Start with Windows**, the camera test, and running setup again.

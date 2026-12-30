@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The window behind the gear: what to do when nobody is there, separate settings on battery,
-//! which camera, how far away counts, and starting at sign-in.
+//! which camera, how far away counts, when other displays join in, and starting at sign-in.
 
 use std::sync::mpsc::Receiver;
 
@@ -15,7 +15,7 @@ use crate::window::{Dirty, Scene};
 use crate::{cameras, power};
 
 pub const WIDTH: f32 = 400.0;
-pub const HEIGHT: f32 = 508.0;
+pub const HEIGHT: f32 = 548.0;
 const ROW: f32 = 40.0;
 const TOP: f32 = 110.0;
 
@@ -32,6 +32,7 @@ const UPDATING: u32 = 9;
 const ACTION_ROW: u32 = 10;
 const CAMERA_ROW: u32 = 12;
 const DISTANCE_ROW: u32 = 14;
+const DISPLAYS_ROW: u32 = 16;
 /// Then one pair for each battery row.
 const BATTERY_ROWS: u32 = 20;
 const BATTERY_SETTINGS: [(usize, &str); 5] = [
@@ -139,6 +140,7 @@ impl Values {
             ACTION | BATTERY_ACTION => action_name(value).into(),
             DISTANCE => distance_name(value).into(),
             BATTERY_SHOW => value_text(SHOW, value),
+            OTHERS => value_text(OTHERS, value),
             BATTERY_DIM => value_text(DIM, value),
             _ => seconds(value),
         }
@@ -278,6 +280,7 @@ impl Scene for Settings {
             10 | 11 => self.values.step(ACTION, way),
             12 | 13 => self.step_camera(way),
             14 | 15 => self.values.step(DISTANCE, way),
+            16 | 17 => self.values.step(OTHERS, way),
             20..=29 => self.values.step(BATTERY_SETTINGS[(id - BATTERY_ROWS) as usize / 2].0, way),
             _ => {}
         }
@@ -328,16 +331,20 @@ impl Scene for Settings {
             let value = self.values.text(DISTANCE);
             self.ui.arrows(c, p, DISTANCE_ROW, &value, 214.0, 380.0, middle, self.values.ends(DISTANCE));
 
-            let middle = self.row(c, p, 3, "Pause while gaming");
+            let middle = self.row(c, p, 3, "Show on other displays");
+            let value = self.values.text(OTHERS);
+            self.ui.arrows(c, p, DISPLAYS_ROW, &value, 214.0, 380.0, middle, self.values.ends(OTHERS));
+
+            let middle = self.row(c, p, 4, "Pause while gaming");
             self.ui.toggle(c, p, PLAYING, WIDTH - 64.0, middle, self.values.get(GAMING) != 0);
 
-            let middle = self.row(c, p, 4, "Start with Windows");
+            let middle = self.row(c, p, 5, "Start with Windows");
             self.ui.toggle(c, p, SIGN_IN, WIDTH - 64.0, middle, self.values.signs_in());
 
-            let middle = self.row(c, p, 5, "Check for updates");
+            let middle = self.row(c, p, 6, "Check for updates");
             self.ui.toggle(c, p, UPDATING, WIDTH - 64.0, middle, self.values.get(UPDATES) != 0);
 
-            let y = TOP + 6.0 * ROW + 10.0;
+            let y = TOP + 7.0 * ROW + 10.0;
             c.fill(24.0, y, WIDTH - 48.0, 1.0, 0.0, p.line);
             self.ui.button(c, p, TEST, [24.0, y + 12.0, WIDTH - 48.0, 34.0], "Test the camera");
             self.ui.button(c, p, SETUP, [24.0, y + 54.0, WIDTH - 48.0, 34.0], "Run setup again");

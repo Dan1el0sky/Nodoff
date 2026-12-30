@@ -121,7 +121,9 @@ impl Notch {
 
 enum View {
     Panel(Box<Panel>),
-    Islands(Vec<Screen>, Vec<Option<Notch>>),
+    /// The displays, the island on each, and one more that is never drawn: it times the dimming
+    /// of the screens the popup is not on.
+    Islands(Vec<Screen>, Vec<Option<Notch>>, Box<Island>),
 }
 
 fn create_window(extra: WINDOW_EX_STYLE) -> Result<HWND> {
@@ -216,11 +218,11 @@ fn run(island: bool) -> Result<()> {
             return Ok(());
         }
         if shared.read().dim() > 0 {
-            // Every display dims. The sheets are made first, so the islands sit above them.
-            dims = screens.iter().filter_map(|s| create_dim(s.area).ok()).collect();
+            // Every display gets a sheet. They are made first, so the islands sit above them.
+            dims = screens.iter().map(|s| create_dim(s.area).ok()).collect();
         }
         let notches = screens.iter().map(|_| None).collect();
-        View::Islands(screens, notches)
+        View::Islands(screens, notches, Box::new(Island::new()))
     } else {
         let window = create_window(WINDOW_EX_STYLE(0))?;
         let mut cursor = POINT::default();
@@ -305,24 +307,34 @@ fn run(island: bool) -> Result<()> {
                 }
                 (frame, panel.done())
             }
-            View::Islands(screens, notches) => {
+            View::Islands(screens, notches, others) => {
                 // Without the tray program the last state it wrote is stale, so show nothing.
                 let current = if app.is_err() { State { mode: WATCHING, ..state } } else { state };
                 // Which camera looks can change while this is up, and the screens follow it.
                 let wanted = roles(screens, current.camera_at == CAMERA_PLUGGED_IN);
-                let (mut frame, mut done, mut dim, mut any) = (false, true, 0.0f32, false);
-                for ((screen, slot), role) in screens.iter().zip(notches.iter_mut()).zip(wanted) {
-                    if slot.is_none() && role != Role::Nothing {
+                let warning_only = current.get(OTHERS) == 0;
+                others.warning_only = warning_only;
+                others.advance(dt, current, now);
+                let (mut frame, mut done, mut any) = (!others.dim.settled(), others.done(), false);
+                // How dark each display is to be: its own island's say on the one with the popup.
+                let mut dim = vec![others.dim.v; screens.len()];
+                for (i, ((screen, slot), role)) in screens.iter().zip(notches.iter_mut()).zip(wanted).enumerate() {
+                    // A screen kept out of checks gets its island only when the warning comes.
+                    let waits = warning_only && role != Role::Full && current.mode != WARNING;
+                    if slot.is_none() && role != Role::Nothing && !waits {
                         *slot = Some(Notch::new(*screen, role)?);
                     }
                     let Some(notch) = slot else { continue };
                     let moved = std::mem::replace(&mut notch.role, role) != role;
                     notch.island.elsewhere = role == Role::Elsewhere;
+                    notch.island.warning_only = warning_only && role != Role::Full;
                     notch.island.advance(dt, current, now);
                     if !moving {
                         notch.island.finish();
                     }
-                    dim = dim.max(notch.island.dim.v);
+                    if role == Role::Full {
+                        dim[i] = notch.island.dim.v;
+                    }
                     let draw = !notch.shown || moved || notch.island.changed() || !notch.island.dim.settled();
                     if draw {
                         notch.canvas.begin(notch.dpi, 0.0, 0.0, true);
@@ -334,8 +346,9 @@ fn run(island: bool) -> Result<()> {
                     done &= notch.island.done();
                     any = true;
                 }
-                let alpha = (dim.clamp(0.0, 1.0) * 255.0) as u8;
-                for &sheet in &dims {
+                for (sheet, dim) in dims.iter().zip(dim) {
+                    let Some(sheet) = *sheet else { continue };
+                    let alpha = (dim.clamp(0.0, 1.0) * 255.0) as u8;
                     unsafe {
                         let _ = SetLayeredWindowAttributes(sheet, COLORREF(0), alpha, LWA_ALPHA);
                     }
@@ -346,7 +359,7 @@ fn run(island: bool) -> Result<()> {
 
         unsafe {
             if !shown {
-                for &sheet in &dims {
+                for &sheet in dims.iter().flatten() {
                     let _ = ShowWindow(sheet, SW_SHOWNOACTIVATE);
                 }
                 if let Some((window, ..)) = &panel_window {
@@ -355,7 +368,7 @@ fn run(island: bool) -> Result<()> {
                 }
                 shown = true;
             }
-            if let View::Islands(_, notches) = &mut view {
+            if let View::Islands(_, notches, _) = &mut view {
                 for notch in notches.iter_mut().flatten().filter(|n| !n.shown) {
                     let _ = ShowWindow(notch.window, SW_SHOWNOACTIVATE);
                     notch.shown = true;

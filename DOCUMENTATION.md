@@ -151,9 +151,9 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 
 | File | Contents |
 |---|---|
-| `main.rs` | Picks the window from the flag, runs the frame loop, one island and dim sheet per screen |
+| `main.rs` | Picks the window from the flag, runs the frame loop, one island and dim sheet per screen. The screen with the popup dims by its own island, the others by one that is never drawn |
 | `panel.rs` | The tray panel: status, everyday settings, pause, check now, quit, update button, lid notice |
-| `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop" |
+| `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop". `warning_only` keeps one out of ordinary checks |
 | `screens.rs` | Which displays there are, which is the laptop's, and what each shows (`roles`) |
 | `settings.rs` | The window behind the gear: action, battery settings, camera, distance, gaming, updates, sign-in, camera test, setup again, version |
 | `setup.rs` | First-run setup in four steps: welcome, camera (with live view and the "Uncover your camera" notice), timing, where the icon is |
@@ -206,6 +206,7 @@ Settings, in index order (`src/shared.rs`). Only values listed in `CHOICES` are 
 | `distance` | 1 | 0 close, 1 normal, 2 far |
 | `gaming` | 1 | Pause while a game is in front |
 | `updates` | 1 | Check GitHub for new versions |
+| `other_displays` | 1 | When displays without the popup show their message and dim: 0 warning only, 1 every check |
 
 To add a setting: add its index, raise `COUNT`, and extend `DEFAULTS`, `KEYS` and `CHOICES` in `shared.rs`. Then give it a row in `panel.rs` or `settings.rs`, and its wording in the README.
 
