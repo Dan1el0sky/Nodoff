@@ -19,7 +19,7 @@ These are the owner's standing wishes.
 2. **Never save, open or look at a camera picture.** Frames stay in memory. Logs hold numbers only. Do not add code that writes an image, and do not open captured images while debugging.
 3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`). GitHub normally gets only `main` and version tags, but push another branch when the owner asks for it.
 4. **Authorship.** The repository owner is the commit author (the repository's git identity is already set, to their GitHub noreply address; never a personal one). Add a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>` trailer.
-5. **Publish only when asked.** No push or release on your own initiative.
+5. **Publish only when asked.** No push or release on your own initiative. A new version that reaches `main` is released automatically (section 9), so merge or push there only when the owner says so.
 6. **Nothing private in anything published:** no real names, email addresses, machine names, local paths or lists of installed programs.
 7. **Do not quit, reinstall or reconfigure the copy installed on the development PC** without asking. Test with a separate copy (section 8).
 
@@ -127,6 +127,8 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `build.ps1` | Release build with local paths removed from the binaries, then the installer |
 | `.cargo/config.toml` | Builds the C runtime in, so no redistributable is needed |
 | `.gitignore` | Keeps build output, logs and settings out of git |
+| `.github/workflows/release.yml` | On GitHub: builds and tests pull requests, and releases a new version that reaches `main` |
+| `release-notes/` | The notes of each release, one file per version (`x.y.z.md`) |
 
 ### `src/`
 
@@ -231,12 +233,14 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 
 ## 9. Releasing
 
-1. Set the version in `Cargo.toml`.
-2. `build.ps1`, then `cargo test --release`. Try the installer.
-3. Check the binaries hold no personal names or local paths.
-4. Commit on a `release/x.y.z` branch, merge into `main`, tag `vx.y.z`.
-5. Push `main` and the tag (or whichever branch the owner asks for), only when the owner says so.
-6. Create the GitHub release with the asset named exactly `Nodoff-Setup-x.y.z.exe`, mark it latest, and put its SHA-256 in the notes. Notes say what changed in that release and never refer or link to other releases.
+GitHub does the release (`.github/workflows/release.yml`). On every pull request it runs the tests and builds the installer, without publishing. When `main` gets a version that has no release yet, it does the same and then publishes it.
+
+1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`.
+2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you.
+3. Try an installer made with `build.ps1`, and open a pull request.
+4. Merge it, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
+
+A merge without a new version releases nothing. If the workflow fails, nothing is published: fix the cause and push, or run it again from the Actions tab.
 
 The updater depends on all of this: it reads the latest release, takes the version from the tag, needs the asset's exact name and GitHub's SHA-256 digest, and will not take anything else.
 
