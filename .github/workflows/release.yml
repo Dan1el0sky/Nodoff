@@ -1,0 +1,70 @@
+# When a version in Cargo.toml that has no release yet reaches main, builds the installer and
+# publishes that release. See DOCUMENTATION.md, "Releasing".
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+# One at a time, so two pushes cannot publish the same version at once.
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Comes with Rust, the Windows SDK and Inno Setup 6.
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Find the version and whether it is released
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Cargo.toml | head -n 1)
+          test -n "$number" || { echo "::error::no version found in Cargo.toml"; exit 1; }
+          if gh release view "v$number" > /dev/null 2>&1; then released=true; else released=false; fi
+          echo "version $number, already released: $released"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+          if [ "$released" = false ] && [ ! -f "release-notes/$number.md" ]; then
+            echo "::error::release-notes/$number.md is missing"
+            exit 1
+          fi
+
+      - name: Build the programs and the installer
+        if: steps.version.outputs.released == 'false'
+        shell: powershell
+        run: ./build.ps1
+
+      - name: Write the release notes
+        if: steps.version.outputs.released == 'false'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          installer="release/Nodoff-Setup-$VERSION.exe"
+          # build.ps1 only warns when Inno Setup is missing.
+          test -f "$installer" || { echo "::error::no installer was built"; exit 1; }
+          hash=$(sha256sum "$installer" | cut -c1-64 | tr a-f A-F)
+          cp "release-notes/$VERSION.md" notes.md
+          printf '\nSHA-256 of the installer:\n`%s`\n' "$hash" >> notes.md
+          cat notes.md
+
+      # The installer goes up in the same command, so the updater never sees a release without it.
+      - name: Publish the release
+        if: steps.version.outputs.released == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          gh release create "v$VERSION" "release/Nodoff-Setup-$VERSION.exe" \
+            --target "$GITHUB_SHA" --title "Nodoff $VERSION" --notes-file notes.md --latest

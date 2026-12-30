@@ -17,9 +17,9 @@ These are the owner's standing wishes.
 
 1. **Stay very light.** Idle memory under 1 MB is the headline feature. Anything heavy (camera, windows, network) goes in a separate short-lived program that exits when done, so its memory is freed at once. This goes for the UI too.
 2. **Never save, open or look at a camera picture.** Frames stay in memory. Logs hold numbers only. Do not add code that writes an image, and do not open captured images while debugging.
-3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`). Only `main` and version tags go to GitHub.
+3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`). GitHub normally gets only `main` and version tags, but push another branch when the owner asks for it.
 4. **Authorship.** The repository owner is the commit author (the repository's git identity is already set, to their GitHub noreply address; never a personal one). Add a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>` trailer.
-5. **Publish only when asked.** No push or release on your own initiative.
+5. **Publish only when asked.** No push or release on your own initiative. A new version that reaches `main` is released automatically (section 9), so merge or push there only when the owner says so.
 6. **Nothing private in anything published:** no real names, email addresses, machine names, local paths or lists of installed programs.
 7. **Do not quit, reinstall or reconfigure the copy installed on the development PC** without asking. Test with a separate copy (section 8).
 
@@ -127,6 +127,8 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `build.ps1` | Release build with local paths removed from the binaries, then the installer |
 | `.cargo/config.toml` | Builds the C runtime in, so no redistributable is needed |
 | `.gitignore` | Keeps build output, logs and settings out of git |
+| `.github/workflows/release.yml` | On GitHub: releases a new version that reaches `main` |
+| `release-notes/` | The notes of each release, one file per version (`x.y.z.md`) |
 
 ### `src/`
 
@@ -151,11 +153,11 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 
 | File | Contents |
 |---|---|
-| `main.rs` | Picks the window from the flag, runs the frame loop, one island and dim sheet per screen |
+| `main.rs` | Picks the window from the flag, runs the frame loop, one island and dim sheet per screen. The screen with the popup dims by its own island, the others by one that is never drawn |
 | `panel.rs` | The tray panel: status, everyday settings, pause, check now, quit, update button, lid notice |
-| `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop" |
+| `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop". `warning_only` keeps one out of ordinary checks |
 | `screens.rs` | Which displays there are, which is the laptop's, and what each shows (`roles`) |
-| `settings.rs` | The window behind the gear: action, battery settings, camera, distance, gaming, updates, sign-in, camera test, setup again, version |
+| `settings.rs` | The window behind the gear: action, battery settings, camera, distance, external displays, gaming, updates, sign-in, camera test, setup again, version |
 | `setup.rs` | First-run setup in four steps: welcome, camera (with live view and the "Uncover your camera" notice), timing, where the icon is |
 | `window.rs` | Host for the settings and setup windows (`Scene` trait) |
 | `ui.rs` | Buttons, arrows and toggles for those windows |
@@ -206,6 +208,7 @@ Settings, in index order (`src/shared.rs`). Only values listed in `CHOICES` are 
 | `distance` | 1 | 0 close, 1 normal, 2 far |
 | `gaming` | 1 | Pause while a game is in front |
 | `updates` | 1 | Check GitHub for new versions |
+| `other_displays` | 1 | When displays without the popup show their message and dim: 0 warning only, 1 every check |
 
 To add a setting: add its index, raise `COUNT`, and extend `DEFAULTS`, `KEYS` and `CHOICES` in `shared.rs`. Then give it a row in `panel.rs` or `settings.rs`, and its wording in the README.
 
@@ -230,12 +233,14 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 
 ## 9. Releasing
 
-1. Set the version in `Cargo.toml`.
-2. `build.ps1`, then `cargo test --release`. Try the installer.
-3. Check the binaries hold no personal names or local paths.
-4. Commit on a `release/x.y.z` branch, merge into `main`, tag `vx.y.z`.
-5. Push `main` and the tag, only when the owner says so.
-6. Create the GitHub release with the asset named exactly `Nodoff-Setup-x.y.z.exe`, mark it latest, and put its SHA-256 in the notes.
+GitHub does the release (`.github/workflows/release.yml`): when `main` gets a version that has no release yet, it builds the installer and publishes it. It runs no tests.
+
+1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`.
+2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you.
+3. Run `cargo test --release`, try an installer made with `build.ps1`, and open a pull request.
+4. Merge it, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
+
+A merge without a new version releases nothing. If the workflow fails, nothing is published: fix the cause and push, or run it again from the Actions tab.
 
 The updater depends on all of this: it reads the latest release, takes the version from the tag, needs the asset's exact name and GitHub's SHA-256 digest, and will not take anything else.
 
@@ -248,6 +253,7 @@ The installer is not code-signed, so SmartScreen warns.
 | 1.0.0 | First release: infrared or webcam, warning, settings, setup, pause while gaming |
 | 1.1.0 | Several screens, closed lid, virtual cameras only when picked, version in settings |
 | 1.2.0 | Stays awake while seen, self-update, covered and "camera off" pictures no longer read as nobody |
+| 1.3.0 | External displays can be kept for the warning only |
 
 ## 11. Known limits and untested
 

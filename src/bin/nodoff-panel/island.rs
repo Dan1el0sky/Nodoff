@@ -70,6 +70,8 @@ pub struct Island {
     finder: Finder,
     /// On a screen the camera is not on: it only says where to look.
     pub elsewhere: bool,
+    /// Kept out of ordinary checks, popup and dimming both: it joins for the warning only.
+    pub warning_only: bool,
     title: Swap,
     num: Odo,
     state: State,
@@ -94,6 +96,7 @@ impl Island {
             dim: Spring::new(0.0, 6.0, 5.0),
             finder: Finder::new(),
             elsewhere: false,
+            warning_only: false,
             title: Swap::new(Font::Title),
             num: Odo::new(Font::Small),
             state: State::default(),
@@ -140,7 +143,8 @@ impl Island {
         match title.filter(|_| self.born.elapsed().as_secs() < 60) {
             Some(title) => {
                 // With the popup kept for warnings, a check can still dim the screen.
-                let popup = warning || state.show_checks();
+                let joins = !self.warning_only;
+                let popup = warning || (joins && state.show_checks());
                 if popup && !self.wanted && self.height.v > 20.0 {
                     self.since_open = 1.0;
                 }
@@ -156,7 +160,7 @@ impl Island {
                 let dim = state.dim();
                 let target = match (warning, dim) {
                     (true, 1..) => 0.45,
-                    (false, 2..) if state.mode != UNAVAILABLE => 0.3,
+                    (false, 2..) if joins && state.mode != UNAVAILABLE => 0.3,
                     _ => 0.0,
                 };
                 if target > self.dim.v {
@@ -284,5 +288,26 @@ impl Island {
             }
         }
         c.fade = 1.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_out_of_checks_it_still_joins_the_warning() {
+        let mut settings = DEFAULTS;
+        settings[DIM] = 2;
+        let at = |mode| State { mode, settings, until: 10_000, ..State::default() };
+        let mut island = Island::new();
+        island.warning_only = true;
+        for (mode, wanted, dim) in [(LOOKING, false, 0.0), (WARNING, true, 0.45), (FOUND, false, 0.0)] {
+            island.advance(0.01, at(mode), 0);
+            assert_eq!((island.wanted, island.dim.t), (wanted, dim), "mode {mode}");
+        }
+        island.warning_only = false;
+        island.advance(0.01, at(LOOKING), 0);
+        assert_eq!((island.wanted, island.dim.t), (true, 0.3));
     }
 }

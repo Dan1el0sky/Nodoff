@@ -77,7 +77,7 @@ fn worded(setting: usize) -> bool {
 pub fn value_text(setting: usize, value: u32) -> String {
     match setting {
         DIM | VIDEO_DIM => ["Never", "Warning only", "Every check"][value.min(2) as usize].into(),
-        SHOW | VIDEO_SHOW => ["Warning only", "Every check"][value.min(1) as usize].into(),
+        SHOW | VIDEO_SHOW | OTHERS => ["Warning only", "Every check"][value.min(1) as usize].into(),
         _ => seconds(value),
     }
 }
