@@ -260,5 +260,4 @@ The installer is not code-signed, so SmartScreen warns.
 - A partly covered camera can still read as "nobody".
 - A camera facing a completely plain wall reads as covered, so the PC stays awake.
 - `DETAIL_NEEDED = 5` was set with one laptop's infrared camera. A covered ordinary webcam has not been tried.
-- "Show on external displays" has only been tried with a simulated second display, never a real one.
 - Untested: plug-in webcam, virtual cameras, PCs without Modern Standby, lock, hibernate and screen off, Windows 10, and a whole self-update from a real release.
