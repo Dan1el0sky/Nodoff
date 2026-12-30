@@ -235,7 +235,7 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 3. Check the binaries hold no personal names or local paths.
 4. Commit on a `release/x.y.z` branch, merge into `main`, tag `vx.y.z`.
 5. Push `main` and the tag, only when the owner says so.
-6. Create the GitHub release with the asset named exactly `Nodoff-Setup-x.y.z.exe`, mark it latest, and put its SHA-256 in the notes.
+6. Create the GitHub release with the asset named exactly `Nodoff-Setup-x.y.z.exe`, mark it latest, and put its SHA-256 in the notes. Notes say what changed in that release and never refer or link to other releases.
 
 The updater depends on all of this: it reads the latest release, takes the version from the tag, needs the asset's exact name and GitHub's SHA-256 digest, and will not take anything else.
 
