@@ -17,7 +17,7 @@ These are the owner's standing wishes.
 
 1. **Stay very light.** Idle memory under 1 MB is the headline feature. Anything heavy (camera, windows, network) goes in a separate short-lived program that exits when done, so its memory is freed at once. This goes for the UI too.
 2. **Never save, open or look at a camera picture.** Frames stay in memory. Logs hold numbers only. Do not add code that writes an image, and do not open captured images while debugging.
-3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`). Only `main` and version tags go to GitHub.
+3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`). GitHub normally gets only `main` and version tags, but push another branch when the owner asks for it.
 4. **Authorship.** The repository owner is the commit author (the repository's git identity is already set, to their GitHub noreply address; never a personal one). Add a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>` trailer.
 5. **Publish only when asked.** No push or release on your own initiative.
 6. **Nothing private in anything published:** no real names, email addresses, machine names, local paths or lists of installed programs.
@@ -234,7 +234,7 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 2. `build.ps1`, then `cargo test --release`. Try the installer.
 3. Check the binaries hold no personal names or local paths.
 4. Commit on a `release/x.y.z` branch, merge into `main`, tag `vx.y.z`.
-5. Push `main` and the tag, only when the owner says so.
+5. Push `main` and the tag (or whichever branch the owner asks for), only when the owner says so.
 6. Create the GitHub release with the asset named exactly `Nodoff-Setup-x.y.z.exe`, mark it latest, and put its SHA-256 in the notes. Notes say what changed in that release and never refer or link to other releases.
 
 The updater depends on all of this: it reads the latest release, takes the version from the tag, needs the asset's exact name and GitHub's SHA-256 digest, and will not take anything else.
