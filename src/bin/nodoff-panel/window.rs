@@ -119,7 +119,7 @@ pub fn run(scene: &mut dyn Scene, class: PCWSTR, title: PCWSTR) -> Result<()> {
     unsafe {
         let _ = GetCursorPos(&mut cursor);
     }
-    let (work, _, mut dpi) = monitor(cursor, MONITOR_DEFAULTTONEAREST);
+    let (work, mut dpi) = monitor(cursor, MONITOR_DEFAULTTONEAREST);
     let (width, height) = scene.size();
     let (outer_w, outer_h) = (width + 2.0 * MARGIN, height + 2.0 * MARGIN);
     // Smaller, rather than off the edge, on a short screen.

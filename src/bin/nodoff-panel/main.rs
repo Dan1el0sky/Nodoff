@@ -19,6 +19,7 @@ mod panel;
 mod power;
 #[cfg(feature = "preview")]
 mod preview;
+mod screens;
 mod settings;
 mod setup;
 #[path = "../../shared.rs"]
@@ -33,10 +34,11 @@ use canvas::{Canvas, DARK, LIGHT};
 use panel::{Panel, ALL, HEIGHT, MARGIN, WIDTH};
 use shared::*;
 use island::Island;
+use screens::{roles, screens, Role, Screen};
 use windows::core::{w, Result, BOOL, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
@@ -96,9 +98,30 @@ fn animations() -> bool {
     on.as_bool()
 }
 
+/// The island on one screen.
+struct Notch {
+    window: HWND,
+    canvas: Canvas,
+    island: Island,
+    origin: POINT,
+    dpi: f32,
+    role: Role,
+    shown: bool,
+}
+
+impl Notch {
+    fn new(screen: Screen, role: Role) -> Result<Notch> {
+        let window = create_window(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)?;
+        let dpi = screen.dpi;
+        let x = (screen.area.left + screen.area.right) / 2 - (island::WIDTH * dpi / 2.0) as i32;
+        let canvas = Canvas::new((island::WIDTH * dpi).ceil() as i32, (island::HEIGHT * dpi).ceil() as i32)?;
+        Ok(Notch { window, canvas, island: Island::new(), origin: POINT { x, y: screen.area.top }, dpi, role, shown: false })
+    }
+}
+
 enum View {
     Panel(Box<Panel>),
-    Island(Box<Island>),
+    Islands(Vec<Screen>, Vec<Option<Notch>>),
 }
 
 fn create_window(extra: WINDOW_EX_STYLE) -> Result<HWND> {
@@ -117,8 +140,8 @@ fn create_window(extra: WINDOW_EX_STYLE) -> Result<HWND> {
     }
 }
 
-/// A black sheet over the whole screen that clicks pass through, for dimming. Costs no bitmap.
-fn create_dim(screen: windows::Win32::Foundation::RECT) -> Result<HWND> {
+/// A black sheet over a whole screen that clicks pass through, for dimming. Costs no bitmap.
+fn create_dim(screen: RECT) -> Result<HWND> {
     unsafe {
         let module = GetModuleHandleW(None)?;
         let class = w!("NodoffDim");
@@ -141,15 +164,15 @@ unsafe extern "system" fn dim_procedure(window: HWND, message: u32, w: WPARAM, l
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-/// The work area, whole area and scale of the monitor at a point.
-fn monitor(at: POINT, fallback: windows::Win32::Graphics::Gdi::MONITOR_FROM_FLAGS) -> (windows::Win32::Foundation::RECT, windows::Win32::Foundation::RECT, f32) {
+/// The work area and scale of the monitor at a point.
+fn monitor(at: POINT, fallback: windows::Win32::Graphics::Gdi::MONITOR_FROM_FLAGS) -> (RECT, f32) {
     unsafe {
         let monitor = MonitorFromPoint(at, fallback);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(monitor, &mut info);
         let (mut x, mut y) = (96u32, 96u32);
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
-        (info.rcWork, info.rcMonitor, x as f32 / 96.0)
+        (info.rcWork, x as f32 / 96.0)
     }
 }
 
@@ -184,33 +207,41 @@ fn run(island: bool) -> Result<()> {
     let palette = if light { &LIGHT } else { &DARK };
     let moving = animations();
 
-    let mut dim = None;
-    let (window, dpi, origin, mut view, (width, height)) = if island {
-        let (_, screen, dpi) = monitor(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-        if shared.read().dim() > 0 {
-            // Made first, so the island sits above it.
-            dim = create_dim(screen).ok();
+    let mut dims = Vec::new();
+    // The panel's window, picture, place and scale; each island brings its own.
+    let mut panel_window = None;
+    let mut view = if island {
+        let screens = screens();
+        if screens.is_empty() {
+            return Ok(());
         }
-        let window = create_window(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)?;
-        let x = (screen.left + screen.right) / 2 - (island::WIDTH * dpi / 2.0) as i32;
-        (window, dpi, POINT { x, y: screen.top }, View::Island(Box::new(Island::new())), (island::WIDTH, island::HEIGHT))
+        if shared.read().dim() > 0 {
+            // Every display dims. The sheets are made first, so the islands sit above them.
+            dims = screens.iter().filter_map(|s| create_dim(s.area).ok()).collect();
+        }
+        let notches = screens.iter().map(|_| None).collect();
+        View::Islands(screens, notches)
     } else {
         let window = create_window(WINDOW_EX_STYLE(0))?;
         let mut cursor = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut cursor);
         }
-        let (work, _, dpi) = monitor(cursor, MONITOR_DEFAULTTONEAREST);
+        let (work, dpi) = monitor(cursor, MONITOR_DEFAULTTONEAREST);
+        // Smaller, rather than off the top, on a short screen.
+        let dpi = dpi.min((work.bottom - work.top) as f32 / (HEIGHT + 24.0));
         let origin = POINT {
             x: work.right - ((WIDTH + MARGIN + 12.0) * dpi) as i32,
             y: work.bottom - ((HEIGHT + MARGIN + 12.0) * dpi) as i32,
         };
-        (window, dpi, origin, View::Panel(Box::new(Panel::new())), (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN))
+        let canvas = Canvas::new(((WIDTH + 2.0 * MARGIN) * dpi).ceil() as i32, ((HEIGHT + 2.0 * MARGIN) * dpi).ceil() as i32)?;
+        panel_window = Some((window, canvas, origin, dpi));
+        View::Panel(Box::new(Panel::new()))
     };
-    let mut canvas = Canvas::new((width * dpi).ceil() as i32, (height * dpi).ceil() as i32)?;
 
     // Panel pixels, from window pixels.
-    let local = |x: i32, y: i32| (x as f32 / dpi - MARGIN, y as f32 / dpi - MARGIN);
+    let panel_dpi = panel_window.as_ref().map_or(1.0, |p| p.3);
+    let local = |x: i32, y: i32| (x as f32 / panel_dpi - MARGIN, y as f32 / panel_dpi - MARGIN);
     let mut shown = false;
     let mut last = Instant::now();
     let mut message = MSG::default();
@@ -236,6 +267,7 @@ fn run(island: bool) -> Result<()> {
         let events = EVENTS.with_borrow_mut(std::mem::take);
         let (frame, done) = match &mut view {
             View::Panel(panel) => {
+                let Some((window, canvas, origin, dpi)) = &mut panel_window else { return Ok(()) };
                 for event in events {
                     match event {
                         Event::Move(x, y) => panel.hover(Some(local(x, y))),
@@ -265,49 +297,68 @@ fn run(island: bool) -> Result<()> {
                 let parts = if shown { panel.changed() } else { ALL };
                 let frame = parts != 0;
                 if frame {
-                    let (scale, x, y) = panel.transform(dpi);
+                    let (scale, x, y) = panel.transform(*dpi);
                     canvas.begin(scale, x, y, parts & ALL != 0);
-                    panel.draw(&mut canvas, palette, light, parts);
+                    panel.draw(canvas, palette, light, parts);
                     canvas.end();
-                    canvas.present(window, Some(origin), panel.alpha());
+                    canvas.present(*window, Some(*origin), panel.alpha());
                 }
                 (frame, panel.done())
             }
-            View::Island(island) => {
+            View::Islands(screens, notches) => {
                 // Without the tray program the last state it wrote is stale, so show nothing.
                 let current = if app.is_err() { State { mode: WATCHING, ..state } } else { state };
-                island.advance(dt, current, now);
-                if !moving {
-                    island.finish();
+                // Which camera looks can change while this is up, and the screens follow it.
+                let wanted = roles(screens, current.camera_at == CAMERA_PLUGGED_IN);
+                let (mut frame, mut done, mut dim, mut any) = (false, true, 0.0f32, false);
+                for ((screen, slot), role) in screens.iter().zip(notches.iter_mut()).zip(wanted) {
+                    if slot.is_none() && role != Role::Nothing {
+                        *slot = Some(Notch::new(*screen, role)?);
+                    }
+                    let Some(notch) = slot else { continue };
+                    let moved = std::mem::replace(&mut notch.role, role) != role;
+                    notch.island.elsewhere = role == Role::Elsewhere;
+                    notch.island.advance(dt, current, now);
+                    if !moving {
+                        notch.island.finish();
+                    }
+                    dim = dim.max(notch.island.dim.v);
+                    let draw = !notch.shown || moved || notch.island.changed() || !notch.island.dim.settled();
+                    if draw {
+                        notch.canvas.begin(notch.dpi, 0.0, 0.0, true);
+                        notch.island.draw(&mut notch.canvas);
+                        notch.canvas.end();
+                        notch.canvas.present(notch.window, Some(notch.origin), if role == Role::Nothing { 0.0 } else { 1.0 });
+                    }
+                    frame |= draw;
+                    done &= notch.island.done();
+                    any = true;
                 }
-                if let Some(dim) = dim {
-                    let alpha = (island.dim.v.clamp(0.0, 1.0) * 255.0) as u8;
+                let alpha = (dim.clamp(0.0, 1.0) * 255.0) as u8;
+                for &sheet in &dims {
                     unsafe {
-                        let _ = SetLayeredWindowAttributes(dim, COLORREF(0), alpha, LWA_ALPHA);
+                        let _ = SetLayeredWindowAttributes(sheet, COLORREF(0), alpha, LWA_ALPHA);
                     }
                 }
-                let frame = !shown || island.changed() || !island.dim.settled();
-                if frame {
-                    canvas.begin(dpi, 0.0, 0.0, true);
-                    island.draw(&mut canvas);
-                    canvas.end();
-                    canvas.present(window, Some(origin), 1.0);
-                }
-                (frame, island.done())
+                (frame, any && done)
             }
         };
 
-        if !shown {
-            shown = true;
-            unsafe {
-                if island {
-                    if let Some(dim) = dim {
-                        let _ = ShowWindow(dim, SW_SHOWNOACTIVATE);
-                    }
-                    let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-                } else {
-                    let _ = ShowWindow(window, SW_SHOW);
-                    let _ = SetForegroundWindow(window);
+        unsafe {
+            if !shown {
+                for &sheet in &dims {
+                    let _ = ShowWindow(sheet, SW_SHOWNOACTIVATE);
+                }
+                if let Some((window, ..)) = &panel_window {
+                    let _ = ShowWindow(*window, SW_SHOW);
+                    let _ = SetForegroundWindow(*window);
+                }
+                shown = true;
+            }
+            if let View::Islands(_, notches) = &mut view {
+                for notch in notches.iter_mut().flatten().filter(|n| !n.shown) {
+                    let _ = ShowWindow(notch.window, SW_SHOWNOACTIVATE);
+                    notch.shown = true;
                 }
             }
         }

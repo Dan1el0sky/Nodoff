@@ -15,7 +15,7 @@ use crate::window::{Dirty, Scene};
 use crate::{cameras, power};
 
 pub const WIDTH: f32 = 400.0;
-pub const HEIGHT: f32 = 456.0;
+pub const HEIGHT: f32 = 468.0;
 const ROW: f32 = 40.0;
 const TOP: f32 = 110.0;
 
@@ -359,6 +359,10 @@ impl Scene for Settings {
             (_, true, true) => "You are on battery, so these apply now",
             (_, true, false) => "You are plugged in. These apply on battery.",
         };
-        c.text(note, Font::Small, (WIDTH - c.measure(note, Font::Small)) / 2.0, HEIGHT - 20.0, p.mute);
+        c.text(note, Font::Small, (WIDTH - c.measure(note, Font::Small)) / 2.0, HEIGHT - 32.0, p.mute);
+
+        // In the corner, so anyone can tell which build they have.
+        let version = concat!("v", env!("CARGO_PKG_VERSION"));
+        c.text(version, Font::Small, WIDTH - 14.0 - c.measure(version, Font::Small), HEIGHT - 14.0, p.mute);
     }
 }

@@ -8,6 +8,8 @@
 //! Usage: nodoff-camera <watch ms> <ms between analysed frames> [smallest face height]
 //!        [--ir|--webcam] [--name <camera>] [--show]
 //!        nodoff-camera --list     prints "CAM<tab>ir|webcam<tab>name" for every camera, opening none
+//!        nodoff-camera --probe    exit code 10 if a camera is plugged in from outside, 11 if not
+//! With --external only such webcams are used, for while the lid covers the built-in cameras.
 //! While watching it prints "SAW far", "SAW partial" or "SAW nothing" as what it sees changes.
 //! Frames live in memory only; nothing writes an image anywhere. The output is numbers,
 //! except with --show, which also pipes each analysed frame to the camera test's memory and
@@ -73,6 +75,19 @@ struct Source {
     /// Lower is preferred.
     rank: u8,
     name: String,
+    /// Plugged in from outside, so a closed lid does not cover it.
+    external: bool,
+    /// A virtual camera: a program standing in for one.
+    software: bool,
+}
+
+impl Source {
+    /// Whether it may be used with the lid closed. Never an infrared camera, even one that looks
+    /// external: it lights its own picture, so a built-in one that the PC maker has not marked as
+    /// such would report nobody from under the lid. A covered webcam only reports that it is dark.
+    fn sees_past_the_lid(&self) -> bool {
+        self.external && !self.infrared
+    }
 }
 
 struct Camera {
@@ -83,6 +98,7 @@ struct Camera {
 
 fn main() {
     let (mut numbers, mut name, mut choice, mut list) = (Vec::new(), None, Choice::Auto, false);
+    let (mut probe, mut external) = (false, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -90,6 +106,8 @@ fn main() {
             "--webcam" => choice = Choice::Webcam,
             "--name" => name = args.next(),
             "--list" => list = true,
+            "--probe" => probe = true,
+            "--external" => external = true,
             other => numbers.extend(other.parse::<u64>().ok()),
         }
     }
@@ -103,7 +121,13 @@ fn main() {
         exit(FAILED);
     });
 
-    let done = if list { print_cameras() } else { check(watch, gap, smallest, choice, name.as_deref()) };
+    let done = if list {
+        print_cameras()
+    } else if probe {
+        find_cameras().map(|sources| if sources.iter().any(Source::sees_past_the_lid) { FACE } else { NOBODY })
+    } else {
+        check(watch, gap, smallest, choice, name.as_deref(), external)
+    };
     match done {
         Ok(code) => exit(code),
         Err(error) => {
@@ -127,13 +151,19 @@ fn print_cameras() -> Result<i32> {
     Ok(0)
 }
 
-fn check(watch: Duration, gap: Duration, smallest: f32, choice: Choice, name: Option<&str>) -> Result<i32> {
+fn check(watch: Duration, gap: Duration, smallest: f32, mut choice: Choice, name: Option<&str>, external: bool) -> Result<i32> {
     let mut sources = find_cameras()?;
+    if external {
+        // Before anything else, so that no fallback can reach a camera under the lid.
+        sources.retain(Source::sees_past_the_lid);
+        choice = Choice::Auto;
+    }
     let fits = |s: &Source| match choice {
         Choice::Auto => true,
         Choice::Infrared => s.infrared,
         Choice::Webcam => !s.infrared,
     };
+    sources.retain(|s| may_open(s.software, fits(s) && name == Some(s.name.as_str())));
     match name {
         // The camera picked comes first; if it is gone, the others still do the job.
         Some(name) => sources.sort_by_key(|s| (!(fits(s) && s.name == name), s.rank)),
@@ -148,6 +178,8 @@ fn check(watch: Duration, gap: Duration, smallest: f32, choice: Choice, name: Op
 
     let mut failure = None;
     for source in &sources {
+        // Said before opening, so the island can go to the right screen while the camera starts.
+        println!("USING {}", if source.external || source.software { "outside" } else { "inside" });
         match open(source) {
             Ok(camera) => return look(camera, watch, gap, smallest),
             Err(error) => failure = Some(error),
@@ -360,16 +392,42 @@ fn instance_of(source_id: &str) -> Option<String> {
     Some(instance.replace('#', "\\"))
 }
 
+/// Something Windows keeps about a device, as text.
+fn device_value(instance: &str, value: PCWSTR) -> Option<String> {
+    let key: Vec<u16> = format!("SYSTEM\\CurrentControlSet\\Enum\\{instance}").encode_utf16().chain([0]).collect();
+    let mut text = [0u16; 256];
+    let mut size = size_of_val(&text) as u32;
+    let read = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), value, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size))
+    };
+    let length = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    (read == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&text[..length]))
+}
+
 /// The name Device Manager shows for a source's device, if it has one.
 fn device_name(source_id: &str) -> Option<String> {
-    let key: Vec<u16> = format!("SYSTEM\\CurrentControlSet\\Enum\\{}", instance_of(source_id)?).encode_utf16().chain([0]).collect();
-    let mut name = [0u16; 256];
-    let mut size = size_of_val(&name) as u32;
-    let read = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), w!("FriendlyName"), RRF_RT_REG_SZ, None, Some(name.as_mut_ptr().cast()), Some(&mut size))
-    };
-    let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-    (read == ERROR_SUCCESS).then(|| plain_name(&String::from_utf16_lossy(&name[..length])))?
+    plain_name(&device_value(&instance_of(source_id)?, w!("FriendlyName"))?)
+}
+
+/// Plugged in from outside: a USB camera that Windows does not count as part of the PC, and that
+/// does not say which side of the PC it is on. Anything unsure counts as built in, because a
+/// camera under a closed lid sees nobody, and the PC would sleep while being used.
+fn from_outside(instance: &str, container: Option<&str>, on_a_side: bool) -> bool {
+    const THIS_PC: &str = "{00000000-0000-0000-ffff-ffffffffffff}";
+    instance.to_ascii_uppercase().starts_with(r"USB\") && !on_a_side && container.is_some_and(|c| !c.eq_ignore_ascii_case(THIS_PC))
+}
+
+/// Virtual cameras, such as a phone or a streaming program standing in for one. Their picture
+/// may be a logo or a recording, which says nothing about who is at the PC.
+fn is_software(instance: &str) -> bool {
+    let instance = instance.to_ascii_uppercase();
+    instance.starts_with(r"SWD\") || instance.starts_with(r"ROOT\")
+}
+
+/// A virtual camera is only used when it is the one picked. Its logo or recording would otherwise
+/// read as nobody being there once the real cameras are gone, and the PC would sleep.
+fn may_open(software: bool, picked: bool) -> bool {
+    !software || picked
 }
 
 /// Some names are stored as `@driver.inf,%key%;Real name`.
@@ -391,13 +449,17 @@ fn find_cameras() -> Result<Vec<Source>> {
             if !infrared && info.MediaStreamType()? == MediaStreamType::Photo {
                 continue;
             }
-            let rank = if infrared { 0 } else { facing(&info) };
+            let instance = instance_of(&info.Id()?.to_string());
+            let software = instance.as_deref().is_some_and(is_software);
+            let rank = if software { 4 } else if infrared { 0 } else { facing(&info) };
             // What Device Manager calls it. The camera's own entry can be named after the PC.
             let name = match device_name(&info.Id()?.to_string()) {
                 Some(name) => HSTRING::from(name),
                 None => info.DeviceInformation().and_then(|d| d.Name()).or_else(|_| group.DisplayName())?,
             };
-            found.push(Source { group: group.clone(), id: info.Id()?, infrared, rank, name: name.to_string() });
+            let external = instance
+                .is_some_and(|i| from_outside(&i, device_value(&i, w!("ContainerID")).as_deref(), side_of(&info).is_some()));
+            found.push(Source { group: group.clone(), id: info.Id()?, infrared, rank, name: name.to_string(), external, software });
         }
     }
     Ok(found)
@@ -406,12 +468,17 @@ fn find_cameras() -> Result<Vec<Source>> {
 /// 1 for a built-in camera facing the person, 2 for one that does not say (USB webcams), 3 for a
 /// camera facing away.
 fn facing(info: &MediaFrameSourceInfo) -> u8 {
-    let panel = info.DeviceInformation().and_then(|d| d.EnclosureLocation()).and_then(|l| l.Panel());
-    match panel {
-        Ok(Panel::Front) => 1,
-        Ok(Panel::Back) => 3,
-        _ => 2,
+    match side_of(info) {
+        Some(Panel::Front) => 1,
+        Some(_) => 3,
+        None => 2,
     }
+}
+
+/// Which side of the PC a camera says it is on: only built-in ones do.
+fn side_of(info: &MediaFrameSourceInfo) -> Option<Panel> {
+    let panel = info.DeviceInformation().and_then(|d| d.EnclosureLocation()).and_then(|l| l.Panel());
+    panel.ok().filter(|&p| p == Panel::Front || p == Panel::Back)
 }
 
 fn copy_pixels(bitmap: &SoftwareBitmap) -> Result<Vec<u8>> {
@@ -446,6 +513,31 @@ mod tests {
         assert_eq!(plain_name("Front camera").as_deref(), Some("Front camera"));
         assert_eq!(plain_name("@oem1.inf,%cam%"), None);
         assert_eq!(plain_name(""), None);
+    }
+
+    #[test]
+    fn virtual_cameras_are_told_apart_from_real_ones() {
+        assert!(is_software(r"SWD\VCAMDEVAPI\1234"));
+        assert!(is_software(r"Root\IMAGE\0000"));
+        assert!(!is_software(r"USB\VID_1234&PID_5678&MI_00\7&3"));
+    }
+
+    #[test]
+    fn a_virtual_camera_is_only_used_when_picked() {
+        assert!(may_open(false, false));
+        assert!(may_open(true, true));
+        assert!(!may_open(true, false));
+    }
+
+    #[test]
+    fn only_a_camera_surely_outside_the_pc_counts_as_external() {
+        let usb = r"USB\VID_1&PID_2\7&3";
+        let own = Some("{5b1c0a2e-1111-2222-3333-444455556666}");
+        assert!(from_outside(usb, own, false));
+        assert!(!from_outside(usb, Some("{00000000-0000-0000-FFFF-FFFFFFFFFFFF}"), false));
+        assert!(!from_outside(usb, None, false));
+        assert!(!from_outside(usb, own, true));
+        assert!(!from_outside(r"SWD\VCAMDEVAPI\1", own, false));
     }
 
     #[test]

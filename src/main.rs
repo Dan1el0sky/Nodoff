@@ -53,6 +53,12 @@ pub struct App {
     pub window: AtomicIsize,
     check_now: AtomicBool,
     lid_closed: AtomicBool,
+    /// How many times the lid has moved: a look begun before the last one is dropped.
+    lid_moves: AtomicU32,
+    /// While the lid is closed: a camera plugged in from outside can carry on.
+    other_camera: AtomicBool,
+    /// When to ask about that next, or 0.
+    probe_at: AtomicU64,
     /// 0 unknown, 1 on, 2 off.
     screen: AtomicU32,
     /// How many times the screen has gone off.
@@ -85,7 +91,7 @@ impl App {
             self.shared.write(*state);
             (before, *state)
         };
-        if before.mode != after.mode || before.camera != after.camera {
+        if before.mode != after.mode || before.camera != after.camera || before.lid_paused() != after.lid_paused() {
             let window = HWND(self.window.load(SeqCst) as *mut _);
             unsafe {
                 let _ = PostMessageW(Some(window), WM_STATE_CHANGED, WPARAM(0), LPARAM(0));
@@ -118,7 +124,7 @@ impl App {
     /// Back to doing nothing in particular.
     fn rest(&self) {
         self.hint(HINT_NONE);
-        if self.lid_closed.load(SeqCst) {
+        if self.lid_blocks() {
             // Paused with no end: it lasts as long as the lid stays shut.
             return self.show(PAUSED, false, 0);
         }
@@ -128,15 +134,31 @@ impl App {
         }
     }
 
+    /// The lid is closed and there is no camera it does not cover.
+    fn lid_blocks(&self) -> bool {
+        self.lid_closed.load(SeqCst) && !self.other_camera.load(SeqCst)
+    }
+
     /// The lid moved, or Windows is saying how it is at startup.
     pub fn lid(&self, closed: bool) {
         let changed = self.lid_closed.swap(closed, SeqCst) != closed;
-        log(if closed { "lid closed: paused" } else { "lid open" });
+        log(if closed { "lid closed: paused unless a camera is plugged in" } else { "lid open" });
         if changed {
+            // Until asked, assume there is none. The asking is left to the worker thread.
+            self.lid_moves.fetch_add(1, SeqCst);
+            self.other_camera.store(false, SeqCst);
+            self.probe_at.store(if closed { now_ms() } else { 0 }, SeqCst);
             self.rest();
             if let Some(worker) = self.worker.get() {
                 worker.unpark();
             }
+        }
+    }
+
+    /// Something was plugged in or out. It comes in bursts, so the asking waits a moment.
+    pub fn devices_changed(&self) {
+        if self.lid_closed.load(SeqCst) {
+            self.probe_at.store(now_ms() + 2000, SeqCst);
         }
     }
 
@@ -209,7 +231,7 @@ impl App {
 
     /// A command that should end whatever the loop is waiting for.
     fn interrupted(&self) -> bool {
-        self.quit.load(SeqCst) || self.check_now.load(SeqCst) || self.is_paused() || self.lid_closed.load(SeqCst) || self.screen_off() || camera_window_open()
+        self.quit.load(SeqCst) || self.check_now.load(SeqCst) || self.is_paused() || self.lid_blocks() || self.screen_off() || camera_window_open()
     }
 }
 
@@ -241,6 +263,9 @@ fn main() {
         window: AtomicIsize::new(0),
         check_now: AtomicBool::new(false),
         lid_closed: AtomicBool::new(false),
+        lid_moves: AtomicU32::new(0),
+        other_camera: AtomicBool::new(false),
+        probe_at: AtomicU64::new(0),
         screen: AtomicU32::new(0),
         screen_offs: AtomicU32::new(0),
         paused_until: AtomicU64::new(0),
@@ -304,7 +329,23 @@ fn watch_over() {
             trim_at = None;
         }
 
+        let due = app.probe_at.load(SeqCst);
+        if due != 0 && now >= due && app.probe_at.compare_exchange(due, 0, SeqCst, SeqCst).is_ok() {
+            let found = external_camera();
+            if app.lid_closed.load(SeqCst) && app.other_camera.swap(found, SeqCst) != found {
+                log(if found { "lid closed: using the camera plugged in" } else { "that camera is gone: paused" });
+                last_check = now_ms();
+                app.rest();
+            }
+            last_tick = now_ms();
+        }
+
         if app.check_now.swap(false, SeqCst) {
+            if app.lid_blocks() {
+                log("check now: the lid is closed and no camera is plugged in");
+                app.rest();
+                continue;
+            }
             single_look(&mut checker);
             last_check = now_ms();
             last_tick = last_check;
@@ -317,7 +358,7 @@ fn watch_over() {
             app.rest();
             continue;
         }
-        if app.lid_closed.load(SeqCst) || app.screen_off() || app.done_until_unlocked() {
+        if app.lid_blocks() || app.screen_off() || app.done_until_unlocked() {
             // A full interval after it opens or lights up again.
             last_check = now;
             continue;
@@ -383,11 +424,12 @@ fn single_look(checker: &mut Checker) {
     let kept_on = screen_kept_on();
     app.publish(|s| s.screen_kept_on = kept_on.into());
     app.hint(HINT_NONE);
+    let moves = app.lid_moves.load(SeqCst);
     app.show(LOOKING, true, 0);
     if app.state().show_checks() || app.state().dim() == 2 {
         ensure_island();
     }
-    match checker.look("check now", FIRST_LOOK_MS, 0, &mut || app.quit.load(SeqCst)) {
+    match checker.look("check now", FIRST_LOOK_MS, 0, &mut || app.quit.load(SeqCst) || app.lid_moves.load(SeqCst) != moves) {
         Seen::Face => hold(FOUND, FOUND_MS),
         Seen::Nobody => hold(NOBODY, 1700),
         Seen::Unknown => hold(UNAVAILABLE, 3000),
@@ -417,7 +459,9 @@ fn cycle(checker: &mut Checker, video: bool) {
     let action = app.state().get(ACTION);
     let show = app.state().show_checks();
     let dims = app.state().dim() == 2;
-    let cancelled = || (!app.ignore_input && idle_ms() < now_ms() - started) || app.interrupted();
+    // A lid that moves changes which camera may look, so what was begun is dropped.
+    let moves = app.lid_moves.load(SeqCst);
+    let cancelled = || (!app.ignore_input && idle_ms() < now_ms() - started) || app.interrupted() || app.lid_moves.load(SeqCst) != moves;
     let stop = |what: &str| {
         app.rest();
         log(what);
@@ -630,6 +674,8 @@ impl Checker {
         let spawned = Command::new(beside_exe("nodoff-camera.exe"))
             .args([watch_ms.to_string(), gap_ms.to_string(), SMALLEST[app().state().get(DISTANCE) as usize].to_string()])
             .args(camera_args(camera_pick().as_ref()))
+            // A camera under a closed lid sees nobody, so it is not to be used.
+            .args(app().lid_closed.load(SeqCst).then_some("--external"))
             .stdout(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
@@ -644,12 +690,19 @@ impl Checker {
                 BufReader::new(stdout).lines().map_while(Result::ok).for_each(|line| drop(send.send(line)));
             })
         });
-        let mut output = String::new();
-        let mut take = |line: String| match line.strip_prefix("SAW ") {
-            Some("far") => app().hint(HINT_CLOSER),
-            Some("partial") => app().hint(HINT_MOVE_IN),
-            Some(_) => app().hint(HINT_NONE),
-            None => output = line,
+        let (mut output, mut used) = (String::new(), "");
+        let mut take = |line: String| {
+            if let Some(side) = line.strip_prefix("USING ") {
+                let (at, words) = if side == "outside" { (CAMERA_PLUGGED_IN, " from=plug-in") } else { (CAMERA_BUILT_IN, " from=built-in") };
+                used = words;
+                return app().publish(|s| s.camera_at = at);
+            }
+            match line.strip_prefix("SAW ") {
+                Some("far") => app().hint(HINT_CLOSER),
+                Some("partial") => app().hint(HINT_MOVE_IN),
+                Some(_) => app().hint(HINT_NONE),
+                None => output = line,
+            }
         };
         let status = loop {
             lines.try_iter().for_each(&mut take);
@@ -684,7 +737,25 @@ impl Checker {
             // Too dark to tell (12) counts as not knowing, like any failure: never as nobody.
             _ => Seen::Unknown,
         };
-        (seen, format!("{} took={}ms", output.trim(), now_ms() - started))
+        (seen, format!("{}{used} took={}ms", output.trim(), now_ms() - started))
+    }
+}
+
+/// Whether a camera is plugged in from outside, asked of the helper so that the tray program
+/// stays small. No camera is opened. Without an answer it counts as no.
+fn external_camera() -> bool {
+    let spawned = Command::new(beside_exe("nodoff-camera.exe")).arg("--probe").creation_flags(CREATE_NO_WINDOW).spawn();
+    let Ok(mut child) = spawned else { return false };
+    let started = now_ms();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.code() == Some(10),
+            Ok(None) if now_ms() - started < 10_000 && !app().quit.load(SeqCst) => sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                return false;
+            }
+        }
     }
 }
 

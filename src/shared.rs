@@ -92,6 +92,9 @@ pub const UNAVAILABLE: u32 = 7;
 pub const SMALLEST: [u32; 3] = [80, 55, 40];
 
 /// What to ask of someone the camera sees but cannot count.
+pub const CAMERA_BUILT_IN: u32 = 1;
+pub const CAMERA_PLUGGED_IN: u32 = 2;
+
 pub const HINT_NONE: u32 = 0;
 pub const HINT_CLOSER: u32 = 1;
 pub const HINT_MOVE_IN: u32 = 2;
@@ -160,9 +163,17 @@ pub struct State {
     pub on_battery: u32,
     /// A game is in front, and that is why it is paused.
     pub gaming: u32,
+    /// Where the camera last used is: a CAMERA_ value.
+    pub camera_at: u32,
 }
 
 impl State {
+    /// Paused because the lid is closed and no camera is plugged in from outside: the one pause
+    /// that has no end and no game behind it.
+    pub fn lid_paused(&self) -> bool {
+        self.mode == PAUSED && self.gaming == 0 && self.until <= self.since
+    }
+
     /// Where a setting is really kept: on battery some have their own.
     pub fn slot(&self, setting: usize) -> usize {
         if self.on_battery == 0 || self.settings[BATTERY] == 0 {

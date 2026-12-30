@@ -68,6 +68,8 @@ pub struct Island {
     parts: [Spring; 4],
     pub dim: Spring,
     finder: Finder,
+    /// On a screen the camera is not on: it only says where to look.
+    pub elsewhere: bool,
     title: Swap,
     num: Odo,
     state: State,
@@ -91,6 +93,7 @@ impl Island {
             parts: [Spring::new(0.0, 330.0, 22.0); 4],
             dim: Spring::new(0.0, 6.0, 5.0),
             finder: Finder::new(),
+            elsewhere: false,
             title: Swap::new(Font::Title),
             num: Odo::new(Font::Small),
             state: State::default(),
@@ -128,6 +131,10 @@ impl Island {
                 _ => "Still nobody",
             }),
             _ => None,
+        };
+        let title = match state.mode {
+            LOOKING | CLOSER | NOBODY | WARNING if self.elsewhere => Some("Look at the laptop"),
+            _ => title,
         };
         // Whatever happens, it never stays up for long.
         match title.filter(|_| self.born.elapsed().as_secs() < 60) {

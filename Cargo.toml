@@ -1,6 +1,6 @@
 [package]
 name = "nodoff"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Puts your PC to sleep when you are not in front of it."
 license = "GPL-3.0-only"
@@ -20,6 +20,7 @@ features = [
     "Media_Capture_Frames",
     "Media_FaceAnalysis",
     "Storage_Streams",
+    "Win32_Devices_Display",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite",

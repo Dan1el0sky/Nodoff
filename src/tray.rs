@@ -180,6 +180,7 @@ fn tip() -> &'static str {
         WARNING => ["Nodoff: about to sleep", "Nodoff: about to hibernate", "Nodoff: about to lock", "Nodoff: about to turn the screen off"]
             [(app().state().get(ACTION) as usize).min(3)],
         PAUSED if app().state().gaming != 0 => "Nodoff: paused while you play",
+        PAUSED if app().state().lid_paused() => "Nodoff: paused, lid closed and no external camera",
         PAUSED => "Nodoff: paused",
         UNAVAILABLE => "Nodoff: camera unavailable",
         _ => "Nodoff: watching",
@@ -246,6 +247,10 @@ fn toggle_panel(tray: &mut Tray) {
 fn menu(window: HWND) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
+        if app().state().lid_paused() {
+            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Paused: lid closed, no external camera"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        }
         let _ = AppendMenuW(menu, MF_STRING, CMD_CHECK, w!("Check now"));
         let pause = if app().is_paused() { w!("Resume") } else { w!("Pause for 1 hour") };
         let _ = AppendMenuW(menu, MF_STRING, CMD_PAUSE, pause);
@@ -284,6 +289,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 // 0 off, 1 on, 2 dimmed.
                 app().screen(setting.Data[0] != 0);
             }
+            LRESULT(1)
+        }
+        WM_DEVICECHANGE if w.0 == DBT_DEVNODES_CHANGED as usize => {
+            app().devices_changed();
             LRESULT(1)
         }
         WM_FROM_PANEL => {

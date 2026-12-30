@@ -39,7 +39,9 @@ After that, look for the viewfinder icon by the clock (it may be under the **^**
 3. If it finds none, a warning appears and it keeps looking. Pressing a key, moving the mouse or coming back into view cancels it.
 4. If the countdown ends and there is still nobody, the PC sleeps.
 
-It checks less often while a video keeps the screen on, and pauses while the lid is closed. The everyday times are in the panel.
+It checks less often while a video keeps the screen on. With the lid closed it carries on only with an ordinary webcam plugged in from outside, and otherwise pauses and says so in the panel. The everyday times are in the panel.
+
+With several displays, dimming covers them all. With a camera built into the laptop, the warning shows on the laptop's screen and the others say to look there. With a plug-in camera it shows on the main one.
 
 ## How light it is
 

@@ -95,7 +95,7 @@ pub fn words(state: &State, active: bool) -> (&'static str, &'static str, bool) 
         NOBODY => ("Nobody seen", "No face in front of the camera", false),
         WARNING => ("Still nobody", action_words(state.get(ACTION)).0, true),
         PAUSED if state.gaming != 0 => ("Paused", "While you play", false),
-        PAUSED if !counting => ("Paused", "Lid is closed", false),
+        PAUSED if !counting => ("Lid is closed", "Plug in a webcam to keep checking", false),
         PAUSED => ("Paused", "Resumes in", true),
         UNAVAILABLE => ("Camera unavailable", "Staying awake", false),
         _ if active => ("Watching", "Camera off while you're active", false),
@@ -359,6 +359,7 @@ impl Panel {
             | u64::from(self.state.camera) << 8
             | u64::from(self.state.on_battery) << 16
             | u64::from(self.state.get(ACTION)) << 24
+            | u64::from(self.state.lid_paused()) << 32
     }
 
     fn at(&self, x: f32, y: f32) -> Option<usize> {
@@ -502,7 +503,8 @@ impl Panel {
 
     fn head(&self, c: &mut Canvas, p: &Palette) {
         self.finder.draw(c, p, 20.0, 20.0, 56.0);
-        self.title.draw(c, 92.0, 38.0, p.text);
+        let title = if self.state.lid_paused() { p.amber } else { p.text };
+        self.title.draw(c, 92.0, 38.0, title);
         self.pre.draw(c, 92.0, 60.0, p.mute);
         let after = 92.0 + c.measure(self.pre.current(), Font::Small) + 4.0;
         self.num.draw(c, after, 60.0, p.mute);
@@ -582,6 +584,14 @@ impl Panel {
         }
 
         c.fill(0.0, 420.0, WIDTH, 1.0, 0.0, p.line);
+        if self.state.lid_paused() {
+            // No promise of sleep while nothing is being checked.
+            let note = "Not checking while the lid is closed";
+            let x = (WIDTH - c.measure(note, Font::Small)) / 2.0;
+            c.text(note, Font::Small, x, 443.0, p.amber);
+            c.fill(0.0, 465.0, WIDTH, 1.0, 0.0, p.line);
+            return;
+        }
         let before = format!("{} about", action_words(self.state.get(ACTION)).1);
         let after_text = if self.state.on_battery != 0 && self.state.settings[BATTERY] != 0 {
             "after you leave, on battery"
@@ -636,7 +646,8 @@ impl Panel {
             [[4.5, 3.5, 6.0, 3.5, 6.0, 12.5, 4.5, 12.5], [10.0, 3.5, 11.5, 3.5, 11.5, 12.5, 10.0, 12.5]];
         const PLAY: [[f32; 8]; 2] =
             [[5.0, 3.5, 8.5, 5.75, 8.5, 10.25, 5.0, 12.5], [8.5, 5.75, 12.0, 8.0, 12.0, 8.0, 8.5, 10.25]];
-        let t = self.finder.paused();
+        // With the lid closed the button still says Pause, so it keeps its bars.
+        let t = if self.state.lid_paused() { 0.0 } else { self.finder.paused() };
         for (bar, play) in BARS.iter().zip(PLAY) {
             let at = |i: usize| (x + lerp(bar[i * 2], play[i * 2], t), y + lerp(bar[i * 2 + 1], play[i * 2 + 1], t));
             let (a, b, d, e) = (at(0), at(1), at(2), at(3));

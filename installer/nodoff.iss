@@ -44,7 +44,7 @@ Name: "{autoprograms}\Nodoff"; Filename: "{app}\nodoff.exe"
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Nodoff"; Flags: dontcreatekey uninsdeletevalue
 
 [Run]
-Filename: "{app}\nodoff.exe"; Description: "Start Nodoff (its icon is by the clock)"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\nodoff.exe"; Description: "Start Nodoff"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\nodoff.exe"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitNodoff"
