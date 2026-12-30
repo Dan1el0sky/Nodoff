@@ -5,7 +5,7 @@
 //! The infrared camera is used where there is one, otherwise the ordinary webcam.
 //! A face counts only if it is near enough and no more than half is cut off at the left or right.
 //!
-//! Usage: nodoff-camera <watch ms> <ms between analysed frames> [smallest face height]
+//! Usage: nodoff-camera <watch ms> <ms between analysed frames> [smallest face height] [detail needed]
 //!        [--ir|--webcam] [--name <camera>] [--show]
 //!        nodoff-camera --list     prints "CAM<tab>ir|webcam<tab>name" for every camera, opening none
 //!        nodoff-camera --probe    exit code 10 if a camera is plugged in from outside, 11 if not

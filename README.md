@@ -129,7 +129,7 @@ The installer lands in `release\`. `cargo test` runs the tests, and `nodoff.exe 
 | `src/bin/nodoff-camera-test.rs` | The camera test window |
 | `src/bin/nodoff-update.rs` | Looks for a newer release and installs it, then exits |
 
-The camera and the windows run in their own short-lived processes, so while it waits only the small tray program is running.
+The camera and the windows run in their own short-lived processes, so while it waits only the small tray program is running. [DOCUMENTATION.md](DOCUMENTATION.md) goes through every file and how they fit together.
 
 ## License
 
