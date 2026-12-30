@@ -157,7 +157,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `panel.rs` | The tray panel: status, everyday settings, pause, check now, quit, update button, lid notice |
 | `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop". `warning_only` keeps one out of ordinary checks |
 | `screens.rs` | Which displays there are, which is the laptop's, and what each shows (`roles`) |
-| `settings.rs` | The window behind the gear: action, battery settings, camera, distance, other displays, gaming, updates, sign-in, camera test, setup again, version |
+| `settings.rs` | The window behind the gear: action, battery settings, camera, distance, external displays, gaming, updates, sign-in, camera test, setup again, version |
 | `setup.rs` | First-run setup in four steps: welcome, camera (with live view and the "Uncover your camera" notice), timing, where the icon is |
 | `window.rs` | Host for the settings and setup windows (`Scene` trait) |
 | `ui.rs` | Buttons, arrows and toggles for those windows |
@@ -253,12 +253,12 @@ The installer is not code-signed, so SmartScreen warns.
 | 1.0.0 | First release: infrared or webcam, warning, settings, setup, pause while gaming |
 | 1.1.0 | Several screens, closed lid, virtual cameras only when picked, version in settings |
 | 1.2.0 | Stays awake while seen, self-update, covered and "camera off" pictures no longer read as nobody |
-| 1.3.0 | Other displays can be kept for the warning only |
+| 1.3.0 | External displays can be kept for the warning only |
 
 ## 11. Known limits and untested
 
 - A partly covered camera can still read as "nobody".
 - A camera facing a completely plain wall reads as covered, so the PC stays awake.
 - `DETAIL_NEEDED = 5` was set with one laptop's infrared camera. A covered ordinary webcam has not been tried.
-- "Show on other displays" has only been tried with a simulated second display, never a real one.
+- "Show on external displays" has only been tried with a simulated second display, never a real one.
 - Untested: plug-in webcam, virtual cameras, PCs without Modern Standby, lock, hibernate and screen off, Windows 10, and a whole self-update from a real release.

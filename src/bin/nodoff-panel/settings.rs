@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The window behind the gear: what to do when nobody is there, separate settings on battery,
-//! which camera, how far away counts, when other displays join in, and starting at sign-in.
+//! which camera, how far away counts, when external displays join in, and starting at sign-in.
 
 use std::sync::mpsc::Receiver;
 
@@ -331,7 +331,7 @@ impl Scene for Settings {
             let value = self.values.text(DISTANCE);
             self.ui.arrows(c, p, DISTANCE_ROW, &value, 214.0, 380.0, middle, self.values.ends(DISTANCE));
 
-            let middle = self.row(c, p, 3, "Show on other displays");
+            let middle = self.row(c, p, 3, "Show on external displays");
             let value = self.values.text(OTHERS);
             self.ui.arrows(c, p, DISPLAYS_ROW, &value, 214.0, 380.0, middle, self.values.ends(OTHERS));
 
