@@ -81,7 +81,8 @@ The gear on the panel opens the rest:
 - **Camera** and **sitting distance**.
 - **Show on external displays:** **Every check** (the default), or **Warning only** to leave external displays alone until the warning. It covers both the message and the dimming, which still follows **Dim the screen**.
 - **Pause while gaming** (on by default): no checks while the window in front is a game. That means one Windows has recognised as a game, one in a Steam, Epic or Xbox game folder, or anything in exclusive full screen. Full screen video normally does not count. If you walk away and leave a game in front, the PC stays awake.
-- **Check for updates** (on by default): a notification when there is a newer release, and an **Update** button in the panel. Nothing is downloaded or installed until you press it. The installer is checked against the checksum GitHub publishes for it.
+- **Check for updates daily** (on by default): a notification when there is a newer release, and an **Update** button in the panel. Nothing is downloaded or installed until you press it. The installer is checked against the checksum GitHub publishes for it.
+- **Check for updates now:** asks at once, and shows when it last checked. A newer release can be installed from the same button.
 - **Start with Windows**, the camera test, and running setup again.
 
 ## Cameras
@@ -98,7 +99,7 @@ A covered camera of either kind, a webcam in a dark room and a still "camera off
 ## Privacy
 
 - Camera frames are held in memory for the length of a check and are never saved or sent anywhere.
-- Once a day Nodoff asks GitHub whether there is a newer release. The request carries nothing about you beyond what any web request shows, such as your IP address, and the program's name and version. Turn **Check for updates** off behind the gear and it makes no network connections at all.
+- Once a day Nodoff asks GitHub whether there is a newer release. The request carries nothing about you beyond what any web request shows, such as your IP address, and the program's name and version. Turn **Check for updates daily** off behind the gear and it makes no network connections unless you press **Check for updates now**.
 - A log in `%LOCALAPPDATA%\Nodoff` records when checks ran and what they found, as text. It starts over once it reaches about 200 KB.
 
 ## Good to know

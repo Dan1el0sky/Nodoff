@@ -35,10 +35,17 @@ pub const CMD_SET: usize = 10;
 pub const CMD_OPEN: usize = 6;
 /// Download and install the newer release.
 pub const CMD_UPDATE: usize = 7;
+/// Ask GitHub for a newer release now.
+pub const CMD_CHECK_UPDATE: usize = 8;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const UPDATE_DOWNLOADING: u32 = 1;
 pub const UPDATE_FAILED: u32 = 2;
+/// What the "check for updates now" button has to say. CHECK_NONE: nothing, it can be pressed.
+pub const CHECK_NONE: u32 = 0;
+pub const CHECK_RUNNING: u32 = 1;
+pub const CHECK_CURRENT: u32 = 2;
+pub const CHECK_FAILED: u32 = 3;
 
 /// "1.2.3", with or without a leading v, as one number that compares like a version.
 pub fn version_number(text: &str) -> Option<u32> {
@@ -207,6 +214,10 @@ pub struct State {
     pub update: u32,
     /// An UPDATE_ value while installing it, or 0.
     pub updating: u32,
+    /// A CHECK_ value, after the button was pressed.
+    pub check: u32,
+    /// When GitHub last answered, in seconds since 1970, or 0.
+    pub checked_at: u64,
 }
 
 impl State {

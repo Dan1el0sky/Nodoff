@@ -36,7 +36,7 @@ These are the owner's standing wishes.
 ### How they talk
 
 - **Shared memory** `Local\NodoffState` holds one `State` struct (`src/shared.rs`). `nodoff.exe` writes it, the panel reads it.
-- **Window message** `WM_FROM_PANEL` (`WM_APP + 1`) carries commands from the panel back to the tray program: `CMD_CHECK`, `CMD_PAUSE`, `CMD_QUIT`, `CMD_AUTOSTART`, `CMD_TEST`, `CMD_OPEN`, `CMD_UPDATE`, and `CMD_SET + setting index` to change a setting.
+- **Window message** `WM_FROM_PANEL` (`WM_APP + 1`) carries commands from the panel back to the tray program: `CMD_CHECK`, `CMD_PAUSE`, `CMD_QUIT`, `CMD_AUTOSTART`, `CMD_TEST`, `CMD_OPEN`, `CMD_UPDATE`, `CMD_CHECK_UPDATE`, and `CMD_SET + setting index` to change a setting.
 - **Exit codes and stdout** carry the camera helper's answers (section 5).
 - **One copy at a time:** mutex `Local\Nodoff`. Starting a second copy opens the settings of the first.
 - **Window classes:** `NodoffApp`, `NodoffPanel`, `NodoffSettings`, `NodoffSetup`, `NodoffCameraTest`, `NodoffDim`.
@@ -139,7 +139,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `tray.rs` | The tray icon (drawn by hand into a small bitmap, no graphics library), its animation, tooltip, menu, update notification, and the window procedure for lid, screen, lock and device events |
 | `power.rs` | What this PC can do (Modern Standby or classic sleep, hibernate), `stay_awake`, `suspend` |
 | `game.rs` | Whether a game is in front: exclusive full screen, known to Windows as a game, or in a game store folder |
-| `updates.rs` | When to ask for a newer release (2 min after start, then daily; again in an hour after a failure), what was found, and handing over to the installer |
+| `updates.rs` | When to ask for a newer release (2 min after start, then daily; again in an hour after a failure; at once from the settings button), what was found and when, and handing over to the installer |
 
 ### `src/bin/`
 
@@ -157,7 +157,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `panel.rs` | The tray panel: status, everyday settings, pause, check now, quit, update button, lid notice |
 | `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop". `warning_only` keeps one out of ordinary checks |
 | `screens.rs` | Which displays there are, which is the laptop's, and what each shows (`roles`) |
-| `settings.rs` | The window behind the gear: action, battery settings, camera, distance, external displays, gaming, updates, sign-in, camera test, setup again, version |
+| `settings.rs` | The window behind the gear: action, battery settings, camera, distance, external displays, gaming, updates, sign-in, "check for updates now" with when it last did, camera test, setup again, version |
 | `setup.rs` | First-run setup in four steps: welcome, camera (with live view and the "Uncover your camera" notice), timing, where the icon is |
 | `window.rs` | Host for the settings and setup windows (`Scene` trait) |
 | `ui.rs` | Buttons, arrows and toggles for those windows |
@@ -185,7 +185,7 @@ Everything is in `%LOCALAPPDATA%\Nodoff`:
 |---|---|
 | `settings.txt` | `key=value` lines. If it is missing, this is a first run |
 | `camera.txt` | `ir` or `webcam`, a tab, the camera's name. Missing means automatic |
-| `update.txt` | When GitHub was last asked, the newer version, the version already announced |
+| `update.txt` | When GitHub was last asked (moved back after a failure), the newer version, the version already announced, when GitHub last answered |
 | `nodoff.log` | What happened, numbers only. Starts over above 200 kB |
 | `camera-test.log` | Numbers from the camera test |
 | `update\` | The downloaded installer |
@@ -235,7 +235,7 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 
 GitHub does the release (`.github/workflows/release.yml`): when `main` gets a version that has no release yet, it builds the installer and publishes it. It runs no tests.
 
-1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`.
+1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`. Small improvements and bug fixes go up by 0.0.1, bigger features by 0.1.0, a very large update by 1.0.0.
 2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you.
 3. Run `cargo test --release`, try an installer made with `build.ps1`, and open a pull request.
 4. Merge it, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
@@ -254,6 +254,7 @@ The installer is not code-signed, so SmartScreen warns.
 | 1.1.0 | Several screens, closed lid, virtual cameras only when picked, version in settings |
 | 1.2.0 | Stays awake while seen, self-update, covered and "camera off" pictures no longer read as nobody |
 | 1.3.0 | External displays can be kept for the warning only |
+| 1.3.1 | A button to check for updates at once, showing when it last did |
 
 ## 11. Known limits and untested
 

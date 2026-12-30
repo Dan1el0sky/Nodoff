@@ -57,6 +57,7 @@ pub struct App {
     pub window: AtomicIsize,
     check_now: AtomicBool,
     update_wanted: AtomicBool,
+    check_wanted: AtomicBool,
     lid_closed: AtomicBool,
     /// How many times the lid has moved: a look begun before the last one is dropped.
     lid_moves: AtomicU32,
@@ -228,6 +229,7 @@ impl App {
             }
             CMD_OPEN => open_window("--settings"),
             CMD_UPDATE => self.update_wanted.store(true, SeqCst),
+            CMD_CHECK_UPDATE => self.check_wanted.store(true, SeqCst),
             _ => {}
         }
         if let Some(worker) = self.worker.get() {
@@ -269,6 +271,7 @@ fn main() {
         window: AtomicIsize::new(0),
         check_now: AtomicBool::new(false),
         update_wanted: AtomicBool::new(false),
+        check_wanted: AtomicBool::new(false),
         lid_closed: AtomicBool::new(false),
         lid_moves: AtomicU32::new(0),
         other_camera: AtomicBool::new(false),
@@ -452,7 +455,17 @@ fn look_after_updates(updates: &mut updates::Updates, gaming: bool) {
     if app.update_wanted.swap(false, SeqCst) && updates.version != 0 {
         log("downloading the update");
         let started = updates.install();
-        app.publish(|s| s.updating = if started { UPDATE_DOWNLOADING } else { UPDATE_FAILED });
+        app.publish(|s| (s.updating, s.check) = (if started { UPDATE_DOWNLOADING } else { UPDATE_FAILED }, CHECK_NONE));
+    }
+    if app.check_wanted.swap(false, SeqCst) {
+        log("asked to check for updates");
+        let shows = updates.check_now();
+        if shows != CHECK_NONE {
+            app.publish(|s| (s.check, s.updating) = (shows, 0));
+        }
+    }
+    if wanted {
+        updates.offer_anyway = false;
     }
     match updates.tick(wanted && !gaming && !app.screen_off()) {
         updates::News::Found(version) => {
@@ -464,10 +477,21 @@ fn look_after_updates(updates: &mut updates::Updates, gaming: bool) {
             log("the update did not work");
             app.publish(|s| s.updating = UPDATE_FAILED);
         }
+        updates::News::Button(shows) => {
+            match shows {
+                CHECK_CURRENT => log("no newer version"),
+                CHECK_FAILED => log("could not ask GitHub for updates"),
+                _ => {}
+            }
+            app.publish(|s| s.check = shows);
+        }
         updates::News::None => {}
     }
-    // Turned off, nothing is offered either.
-    let offered = if wanted { updates.version } else { 0 };
+    if app.state().checked_at != updates.checked {
+        app.publish(|s| s.checked_at = updates.checked);
+    }
+    // Turned off, nothing is offered either, unless the button was used.
+    let offered = if wanted || updates.offer_anyway { updates.version } else { 0 };
     if app.state().update != offered {
         app.publish(|s| (s.update, s.updating) = (offered, 0));
     }
