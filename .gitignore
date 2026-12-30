@@ -1,0 +1,12 @@
+# Build output
+/target*/
+/release/
+
+# Local only: never publish
+*.log
+settings.txt
+/dist/
+/app/
+/probe/
+/design/
+/old/

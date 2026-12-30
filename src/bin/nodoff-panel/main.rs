@@ -1,0 +1,362 @@
+// Copyright (C) 2026 Dan1el0sky
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Nodoff's windows. Started when needed and gone afterwards, so nothing here
+//! costs any memory while the app is just watching.
+//!
+//! nodoff-panel             the panel above the tray
+//! nodoff-panel --island    the island under the camera: checks and the warning
+//! nodoff-panel --settings  the window behind the panel's gear
+//! nodoff-panel --setup     the first-run setup
+#![windows_subsystem = "windows"]
+
+mod cameras;
+mod canvas;
+mod island;
+mod motion;
+mod panel;
+#[path = "../../power.rs"]
+mod power;
+#[cfg(feature = "preview")]
+mod preview;
+mod settings;
+mod setup;
+#[path = "../../shared.rs"]
+mod shared;
+mod ui;
+mod window;
+
+use std::cell::RefCell;
+use std::time::Instant;
+
+use canvas::{Canvas, DARK, LIGHT};
+use panel::{Panel, ALL, HEIGHT, MARGIN, WIDTH};
+use shared::*;
+use island::Island;
+use windows::core::{w, Result, BOOL, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+enum Event {
+    Move(i32, i32),
+    Leave,
+    Down(i32, i32),
+    Up(i32, i32),
+    Close,
+}
+
+thread_local!(static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) });
+
+fn push(event: Event) {
+    EVENTS.with_borrow_mut(|e| e.push(event));
+}
+
+unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
+    match message {
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
+            unsafe {
+                let _ = TrackMouseEvent(&mut track);
+            }
+            push(Event::Move(x, y));
+        }
+        WM_MOUSELEAVE => push(Event::Leave),
+        WM_LBUTTONDOWN => {
+            unsafe { SetCapture(window) };
+            push(Event::Down(x, y));
+        }
+        WM_LBUTTONUP => {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            push(Event::Up(x, y));
+        }
+        WM_ACTIVATE if w.0 & 0xffff == WA_INACTIVE as usize => push(Event::Close),
+        WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => push(Event::Close),
+        WM_CLOSE => push(Event::Close),
+        _ => return unsafe { DefWindowProcW(window, message, w, l) },
+    }
+    LRESULT(0)
+}
+
+/// Whether Windows is set to show animations.
+fn animations() -> bool {
+    let mut on = BOOL(1);
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&mut on as *mut BOOL).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    on.as_bool()
+}
+
+enum View {
+    Panel(Box<Panel>),
+    Island(Box<Island>),
+}
+
+fn create_window(extra: WINDOW_EX_STYLE) -> Result<HWND> {
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: module.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: PANEL_CLASS,
+            ..Default::default()
+        });
+        // The warning gets its own title so the tray icon never mistakes it for the panel.
+        let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | extra;
+        CreateWindowExW(style, PANEL_CLASS, w!("Nodoff"), WS_POPUP, 0, 0, 0, 0, None, None, Some(module.into()), None)
+    }
+}
+
+/// A black sheet over the whole screen that clicks pass through, for dimming. Costs no bitmap.
+fn create_dim(screen: windows::Win32::Foundation::RECT) -> Result<HWND> {
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        let class = w!("NodoffDim");
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(dim_procedure),
+            hInstance: module.into(),
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+        // One row short of the screen, so Windows does not treat it as a full screen program.
+        let window = CreateWindowExW(style, class, w!(""), WS_POPUP, screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top - 1, None, None, Some(module.into()), None)?;
+        SetLayeredWindowAttributes(window, COLORREF(0), 0, LWA_ALPHA)?;
+        Ok(window)
+    }
+}
+
+unsafe extern "system" fn dim_procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+/// The work area, whole area and scale of the monitor at a point.
+fn monitor(at: POINT, fallback: windows::Win32::Graphics::Gdi::MONITOR_FROM_FLAGS) -> (windows::Win32::Foundation::RECT, windows::Win32::Foundation::RECT, f32) {
+    unsafe {
+        let monitor = MonitorFromPoint(at, fallback);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let (mut x, mut y) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+        (info.rcWork, info.rcMonitor, x as f32 / 96.0)
+    }
+}
+
+/// Asks the tray program for something.
+pub fn send(command: usize, value: u32) {
+    unsafe {
+        if let Ok(app) = FindWindowW(APP_CLASS, PCWSTR::null()) {
+            let _ = PostMessageW(Some(app), WM_FROM_PANEL, WPARAM(command), LPARAM(value as isize));
+        }
+    }
+}
+
+/// Starts one of Nodoff's other programs, letting it take the foreground.
+pub fn open_beside(program: &str, arguments: &[&str]) {
+    let mut path = std::env::current_exe().unwrap_or_default();
+    path.set_file_name(program);
+    if let Ok(child) = std::process::Command::new(path).args(arguments).spawn() {
+        unsafe {
+            let _ = AllowSetForegroundWindow(child.id());
+        }
+    }
+}
+
+pub fn open_settings() {
+    open_beside("nodoff-panel.exe", &["--settings"]);
+}
+
+fn run(island: bool) -> Result<()> {
+    let shared = Shared::open();
+    let Some(shared) = shared else { return Ok(()) };
+    let light = light_theme(w!("SystemUsesLightTheme"));
+    let palette = if light { &LIGHT } else { &DARK };
+    let moving = animations();
+
+    let mut dim = None;
+    let (window, dpi, origin, mut view, (width, height)) = if island {
+        let (_, screen, dpi) = monitor(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        if shared.read().dim() > 0 {
+            // Made first, so the island sits above it.
+            dim = create_dim(screen).ok();
+        }
+        let window = create_window(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)?;
+        let x = (screen.left + screen.right) / 2 - (island::WIDTH * dpi / 2.0) as i32;
+        (window, dpi, POINT { x, y: screen.top }, View::Island(Box::new(Island::new())), (island::WIDTH, island::HEIGHT))
+    } else {
+        let window = create_window(WINDOW_EX_STYLE(0))?;
+        let mut cursor = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+        }
+        let (work, _, dpi) = monitor(cursor, MONITOR_DEFAULTTONEAREST);
+        let origin = POINT {
+            x: work.right - ((WIDTH + MARGIN + 12.0) * dpi) as i32,
+            y: work.bottom - ((HEIGHT + MARGIN + 12.0) * dpi) as i32,
+        };
+        (window, dpi, origin, View::Panel(Box::new(Panel::new())), (WIDTH + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN))
+    };
+    let mut canvas = Canvas::new((width * dpi).ceil() as i32, (height * dpi).ceil() as i32)?;
+
+    // Panel pixels, from window pixels.
+    let local = |x: i32, y: i32| (x as f32 / dpi - MARGIN, y as f32 / dpi - MARGIN);
+    let mut shown = false;
+    let mut last = Instant::now();
+    let mut message = MSG::default();
+    let mut tick = 0u32;
+    loop {
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        let elapsed = last.elapsed().as_secs_f32().min(0.05);
+        last = Instant::now();
+        // Without animations, run far enough ahead that everything has arrived.
+        let dt = if moving { elapsed } else { 2.0 };
+        let now = now_ms();
+        let state = shared.read();
+
+        // Gone with the program it belongs to.
+        tick = tick.wrapping_add(1);
+        let app = unsafe { FindWindowW(APP_CLASS, PCWSTR::null()) };
+
+        let events = EVENTS.with_borrow_mut(std::mem::take);
+        let (frame, done) = match &mut view {
+            View::Panel(panel) => {
+                for event in events {
+                    match event {
+                        Event::Move(x, y) => panel.hover(Some(local(x, y))),
+                        Event::Leave => panel.hover(None),
+                        Event::Down(x, y) => {
+                            let (x, y) = local(x, y);
+                            panel.press(x, y);
+                        }
+                        Event::Up(x, y) => {
+                            let (x, y) = local(x, y);
+                            if let (Some((command, value)), Ok(app)) = (panel.release(x, y), &app) {
+                                unsafe {
+                                    let _ = PostMessageW(Some(*app), WM_FROM_PANEL, WPARAM(command), LPARAM(value as isize));
+                                }
+                            }
+                        }
+                        Event::Close => panel.close(),
+                    }
+                }
+                if app.is_err() {
+                    panel.close();
+                }
+                panel.advance(dt, state, now, idle_ms() < 3000);
+                if !moving {
+                    panel.finder.finish();
+                }
+                let parts = if shown { panel.changed() } else { ALL };
+                let frame = parts != 0;
+                if frame {
+                    let (scale, x, y) = panel.transform(dpi);
+                    canvas.begin(scale, x, y, parts & ALL != 0);
+                    panel.draw(&mut canvas, palette, light, parts);
+                    canvas.end();
+                    canvas.present(window, Some(origin), panel.alpha());
+                }
+                (frame, panel.done())
+            }
+            View::Island(island) => {
+                // Without the tray program the last state it wrote is stale, so show nothing.
+                let current = if app.is_err() { State { mode: WATCHING, ..state } } else { state };
+                island.advance(dt, current, now);
+                if !moving {
+                    island.finish();
+                }
+                if let Some(dim) = dim {
+                    let alpha = (island.dim.v.clamp(0.0, 1.0) * 255.0) as u8;
+                    unsafe {
+                        let _ = SetLayeredWindowAttributes(dim, COLORREF(0), alpha, LWA_ALPHA);
+                    }
+                }
+                let frame = !shown || island.changed() || !island.dim.settled();
+                if frame {
+                    canvas.begin(dpi, 0.0, 0.0, true);
+                    island.draw(&mut canvas);
+                    canvas.end();
+                    canvas.present(window, Some(origin), 1.0);
+                }
+                (frame, island.done())
+            }
+        };
+
+        if !shown {
+            shown = true;
+            unsafe {
+                if island {
+                    if let Some(dim) = dim {
+                        let _ = ShowWindow(dim, SW_SHOWNOACTIVATE);
+                    }
+                    let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+                } else {
+                    let _ = ShowWindow(window, SW_SHOW);
+                    let _ = SetForegroundWindow(window);
+                }
+            }
+        }
+        if done {
+            return Ok(());
+        }
+        unsafe {
+            if frame {
+                next_frame(last);
+            } else {
+                MsgWaitForMultipleObjectsEx(None, 40, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+        }
+    }
+}
+
+/// Waits for the screen's next refresh, or the one after on a fast screen: much past 70 frames a
+/// second the extra ones cost power and add little the eye can use.
+pub fn next_frame(started: Instant) {
+    unsafe {
+        let _ = DwmFlush();
+        if started.elapsed().as_millis() < 11 {
+            let _ = DwmFlush();
+        }
+    }
+}
+
+fn main() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    #[cfg(feature = "preview")]
+    if let Some(folder) = std::env::args().skip_while(|a| a != "--preview").nth(1) {
+        if let Err(error) = preview::run(&folder) {
+            eprintln!("{}", error.message());
+        }
+        return;
+    }
+    let has = |flag: &str| std::env::args().any(|a| a == flag);
+    let _ = if has("--settings") {
+        window::run(&mut settings::Settings::new(), SETTINGS_CLASS, w!("Nodoff settings"))
+    } else if has("--setup") {
+        // Looked for first: a second window must not start the camera.
+        if unsafe { FindWindowW(SETUP_CLASS, PCWSTR::null()) }.is_ok() {
+            Ok(())
+        } else {
+            window::run(&mut setup::Setup::new(), SETUP_CLASS, w!("Set up Nodoff"))
+        }
+    } else {
+        run(has("--island"))
+    };
+}
