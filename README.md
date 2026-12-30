@@ -6,7 +6,9 @@
 
 <p align="center">Your PC nods off when you walk away.</p>
 
-<p align="center"><b>Lightweight: uses under 1 MB of RAM while idle.</b> (<a href="#how-light-it-is">measurements</a>)</p>
+<h2 align="center">Uses under 1 MB of RAM while idle</h2>
+
+<p align="center">The camera stays off until you stop typing, and no picture is ever saved. (<a href="#how-light-it-is">measurements</a>)</p>
 
 Nodoff is a small Windows tray app. When you stop touching the keyboard and mouse, it takes a quick look through your camera. If you are there, nothing happens. If nobody is, it warns you for a few seconds and then puts the PC to sleep.
 
@@ -39,7 +41,7 @@ After that, look for the viewfinder icon by the clock (it may be under the **^**
 3. If it finds none, a warning appears and it keeps looking. Pressing a key, moving the mouse or coming back into view cancels it.
 4. If the countdown ends and there is still nobody, the PC sleeps.
 
-It checks less often while a video keeps the screen on. With the lid closed it carries on only with an ordinary webcam plugged in from outside, and otherwise pauses and says so in the panel. The everyday times are in the panel.
+It checks less often while a video keeps the screen on. While it can see you, it holds back Windows' own screen-off and sleep timers, so sitting still to read doesn't put the PC to sleep. With the lid closed it carries on only with an ordinary webcam plugged in from outside, and otherwise pauses and says so in the panel. The everyday times are in the panel.
 
 With several displays, dimming covers them all. With a camera built into the laptop, the warning shows on the laptop's screen and the others say to look there. With a plug-in camera it shows on the main one.
 
@@ -51,21 +53,24 @@ Measured on one Windows 11 laptop.
 
 | Measure | While idle |
 |---|---|
-| Memory, as Task Manager shows it | 0.2 to 0.7 MB |
-| Memory including pages shared with other programs | under 3 MB |
-| Memory committed | about 4 MB |
+| Memory, as Task Manager shows it | **0.2 to 0.7 MB** |
 | Processor | under 0.2 % of one core |
-| Camera | off |
+| Camera | **off** |
 
-**During a check**, which only happens once you have stopped typing and moving the mouse:
+**During a check**, which only happens once you have stopped typing and moving the mouse, Nodoff briefly starts a separate program for the camera, and another for the popup or warning. Each exits as soon as it is done and gives its memory straight back.
+
+<details>
+<summary>Other measures, and the short peaks step by step</summary>
+
+While idle, counting pages shared with other programs, it is under 3 MB, with about 4 MB committed.
 
 | Step | Memory at its peak | Processor time | Runs for |
 |---|---|---|---|
-| Looking for you (camera) | about 18 MB | about 0.25 s | 1.1 s |
+| Looking for you (camera) | about 18 MB | about 0.2 s | 1.1 s |
 | The popup, if it is on | about 5 MB | about 0.2 s | 2.5 s |
-| 10 s warning countdown | about 6 MB, plus 19 MB while the camera scans | about 12 % of one core, plus 8 % for the camera | 10 s |
+| 10 s warning countdown | about 6 MB (10 MB with a second screen), plus 19 MB while the camera scans | about 12 % of one core (30 % with a second screen), plus 8 % for the camera | 10 s |
 
-Each of these is a separate program that exits when it is done, so its memory is freed straight away.
+</details>
 
 ## Settings
 
@@ -75,6 +80,7 @@ The gear on the panel opens the rest:
 - **On battery:** optionally use different timing, popup, dimming and action while unplugged.
 - **Camera** and **sitting distance**.
 - **Pause while gaming** (on by default): no checks while the window in front is a game. That means one Windows has recognised as a game, one in a Steam, Epic or Xbox game folder, or anything in exclusive full screen. Full screen video normally does not count. If you walk away and leave a game in front, the PC stays awake.
+- **Check for updates** (on by default): a notification when there is a newer release, and an **Update** button in the panel. Nothing is downloaded or installed until you press it. The installer is checked against the checksum GitHub publishes for it.
 - **Start with Windows**, the camera test, and running setup again.
 
 ## Cameras
@@ -86,12 +92,12 @@ Nodoff uses the infrared camera if there is one and the webcam if not. You can p
 | Works in the dark | Yes | No |
 | Camera light comes on at each check | Depends on the PC | Yes, on most |
 
-A webcam cannot see in a dark room or through a closed shutter. In that case Nodoff does not guess: it leaves the PC awake, and Windows' own sleep timer still applies.
+A covered camera of either kind, a webcam in a dark room and a still "camera off" picture give Nodoff nothing to judge by. It does not guess: it leaves the PC awake, and Windows' own sleep timer still applies. It counts a picture only if it changes from frame to frame and has sharp edges in it, so a camera facing a completely plain wall is treated the same way.
 
 ## Privacy
 
 - Camera frames are held in memory for the length of a check and are never saved or sent anywhere.
-- Nodoff makes no network connections.
+- Once a day Nodoff asks GitHub whether there is a newer release. The request carries nothing about you beyond what any web request shows, such as your IP address, and the program's name and version. Turn **Check for updates** off behind the gear and it makes no network connections at all.
 - A log in `%LOCALAPPDATA%\Nodoff` records when checks ran and what they found, as text. It starts over once it reaches about 200 KB.
 
 ## Good to know
@@ -121,6 +127,7 @@ The installer lands in `release\`. `cargo test` runs the tests, and `nodoff.exe 
 | `src/bin/nodoff-camera.rs` | One camera check, then exit |
 | `src/bin/nodoff-panel/` | The panel, the settings and setup windows, and the warning |
 | `src/bin/nodoff-camera-test.rs` | The camera test window |
+| `src/bin/nodoff-update.rs` | Looks for a newer release and installs it, then exits |
 
 The camera and the windows run in their own short-lived processes, so while it waits only the small tray program is running.
 
