@@ -1,57 +1,49 @@
 // Copyright (C) 2026 Dan1el0sky
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The window behind the gear: what to do when nobody is there, separate settings on battery,
-//! which camera, how far away counts, when external displays join in, starting at sign-in, and updates.
+//! The window behind the gear, with every setting: the everyday ones, what shows on screen,
+//! separate settings on battery, and updates and tools.
 
 use std::sync::mpsc::Receiver;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::canvas::{Canvas, Font, Palette};
 use crate::motion::Spring;
-use crate::panel::{seconds, value_text};
+use crate::panel::{numeric, value_text};
 use crate::shared::*;
-use crate::ui::Ui;
+use crate::ui::{Stepper, Ui};
 use crate::window::{Dirty, Scene};
 use crate::{cameras, power};
 
 pub const WIDTH: f32 = 400.0;
-pub const HEIGHT: f32 = 608.0;
+pub const HEIGHT: f32 = 478.0;
 const ROW: f32 = 40.0;
 const TOP: f32 = 110.0;
 
 const CLOSE: u32 = 1;
-const GENERAL: u32 = 2;
-const ON_BATTERY: u32 = 3;
 const SIGN_IN: u32 = 4;
 const SEPARATE: u32 = 5;
 const TEST: u32 = 6;
 const SETUP: u32 = 7;
 const PLAYING: u32 = 8;
 const UPDATING: u32 = 9;
+const TICKING: u32 = 11;
+/// The tabs: this plus the tab's place.
+const TAB: u32 = 20;
+const TABS: [&str; 4] = ["General", "Popup", "On battery", "More"];
 const CHECK_UPDATES: u32 = 30;
-/// Arrow pairs: the left one, with the right one after it.
-const ACTION_ROW: u32 = 10;
-const CAMERA_ROW: u32 = 12;
-const DISTANCE_ROW: u32 = 14;
-const DISPLAYS_ROW: u32 = 16;
-/// Then one pair for each battery row.
-const BATTERY_ROWS: u32 = 20;
+/// Steppers: the left button, with the right one after it. The camera's comes first, then one pair
+/// for each setting.
+const CAMERA_ROW: u32 = 40;
+const SETTING_ROWS: u32 = 100;
+
 const BATTERY_SETTINGS: [(usize, &str); 5] = [
-    (BATTERY_EVERY, "Check for you every"),
+    (BATTERY_EVERY, "Check when idle for"),
     (BATTERY_WARN, "Warning countdown"),
     (BATTERY_ACTION, "If you walk away"),
     (BATTERY_SHOW, "Show the popup"),
     (BATTERY_DIM, "Dim the screen"),
 ];
-
-pub fn action_name(action: u32) -> &'static str {
-    ["Sleep", "Hibernate", "Lock", "Screen off"][action.min(3) as usize]
-}
-
-pub fn distance_name(distance: u32) -> &'static str {
-    ["Close", "Normal", "Far"][distance.min(2) as usize]
-}
 
 /// What the update button says, and what pressing it asks for, if anything.
 fn version_label() -> String {
@@ -103,11 +95,16 @@ fn seconds_since_1970() -> u64 {
 /// The settings as the tray program has them, with changes just sent laid over them.
 pub struct Values {
     state: State,
-    pending: [Option<(u32, f32)>; COUNT],
-    autostart: Option<(bool, f32)>,
+    /// A value sent and not yet reflected back, and until when to show it.
+    pending: [Option<(u32, u64)>; COUNT],
+    autostart: Option<(bool, u64)>,
+    now: u64,
     /// What each action list offers on this PC.
     actions: Vec<u32>,
 }
+
+/// How long a change is shown before the tray program's word is taken again.
+const PENDING_MS: u64 = 1000;
 
 impl Values {
     pub fn new() -> Values {
@@ -115,25 +112,21 @@ impl Values {
             state: State { settings: DEFAULTS, ..State::default() },
             pending: [None; COUNT],
             autostart: None,
+            now: 0,
             actions: power::actions(),
         }
     }
 
-    pub fn update(&mut self, dt: f32, state: State) {
+    pub fn update(&mut self, state: State, now: u64) {
         self.state = state;
+        self.now = now;
         for (i, pending) in self.pending.iter_mut().enumerate() {
-            if let Some((value, wait)) = pending {
-                *wait -= dt;
-                if *wait <= 0.0 || state.settings[i] == *value {
-                    *pending = None;
-                }
+            if pending.is_some_and(|(value, until)| now >= until || state.settings[i] == value) {
+                *pending = None;
             }
         }
-        if let Some((on, wait)) = &mut self.autostart {
-            *wait -= dt;
-            if *wait <= 0.0 || (state.autostart != 0) == *on {
-                self.autostart = None;
-            }
+        if self.autostart.is_some_and(|(on, until)| now >= until || (state.autostart != 0) == on) {
+            self.autostart = None;
         }
     }
 
@@ -150,13 +143,18 @@ impl Values {
     }
 
     pub fn toggle_sign_in(&mut self) {
-        self.autostart = Some((!self.signs_in(), 1.0));
+        self.autostart = Some((!self.signs_in(), self.now + PENDING_MS));
         crate::send(CMD_AUTOSTART, 0);
     }
 
     pub fn set(&mut self, setting: usize, value: u32) {
-        self.pending[setting] = Some((value, 1.0));
+        self.pending[setting] = Some((value, self.now + PENDING_MS));
         crate::send(CMD_SET + setting, value);
+    }
+
+    pub fn flip(&mut self, setting: usize) {
+        let on = self.get(setting) == 0;
+        self.set(setting, on.into());
     }
 
     fn choices(&self, setting: usize) -> Vec<u32> {
@@ -184,24 +182,21 @@ impl Values {
     }
 
     pub fn text(&self, setting: usize) -> String {
-        let value = self.get(setting);
-        match setting {
-            ACTION | BATTERY_ACTION => action_name(value).into(),
-            DISTANCE => distance_name(value).into(),
-            BATTERY_SHOW => value_text(SHOW, value),
-            OTHERS => value_text(OTHERS, value),
-            BATTERY_DIM => value_text(DIM, value),
-            _ => seconds(value),
-        }
+        value_text(setting, self.get(setting))
     }
 }
 
 pub struct Settings {
     ui: Ui,
     values: Values,
-    /// 0 is the general tab, 1 the battery one; the marker slides between them.
     tab: u32,
+    /// Slides under the tab showing.
     marker: Spring,
+    /// How far the tab's contents have arrived, and which way they came from.
+    enter: Spring,
+    way: f32,
+    /// How bright the battery rows are: they fade in when separate settings are turned on.
+    live: Spring,
     cameras: Vec<Pick>,
     listing: Option<Receiver<Vec<Pick>>>,
     pick: Option<Pick>,
@@ -228,6 +223,9 @@ impl Settings {
             values: Values::new(),
             tab: 0,
             marker: Spring::new(0.0, 520.0, 40.0),
+            enter: Spring::new(1.0, 260.0, 30.0),
+            way: 1.0,
+            live: Spring::new(0.0, 260.0, 32.0),
             cameras,
             listing: None,
             pick: None,
@@ -239,22 +237,51 @@ impl Settings {
     }
 
     #[cfg(feature = "preview")]
-    pub fn show_battery(&mut self) {
-        self.tab = 1;
-        self.marker.snap(1.0);
+    pub fn show_tab(&mut self, tab: u32) {
+        self.tab = tab;
+        self.marker.snap(tab as f32);
+    }
+
+    fn turn_to(&mut self, tab: u32) {
+        if tab != self.tab {
+            self.way = if tab > self.tab { 1.0 } else { -1.0 };
+            self.tab = tab;
+            self.enter.snap(0.0);
+            self.enter.t = 1.0;
+        }
+    }
+
+    /// Where the pick is in "Automatic, then every camera". None for one that is not plugged in.
+    fn camera_at(&self) -> Option<usize> {
+        match &self.pick {
+            None => Some(0),
+            Some(pick) => self.cameras.iter().position(|c| c == pick).map(|i| i + 1),
+        }
     }
 
     fn camera_name(&self) -> String {
-        self.pick.as_ref().map_or_else(|| "Automatic".into(), |p| p.name.clone())
+        match &self.pick {
+            None => "Automatic".into(),
+            // Only once the list is in can one be known to be missing.
+            Some(pick) if self.listing.is_none() && self.camera_at().is_none() => format!("{} (not connected)", pick.name),
+            Some(pick) => pick.name.clone(),
+        }
     }
 
-    /// Where the pick is in "Automatic, then every camera".
-    fn camera_at(&self) -> usize {
-        self.pick.as_ref().and_then(|p| self.cameras.iter().position(|c| c == p)).map_or(0, |i| i + 1)
+    fn camera_ends(&self) -> (bool, bool) {
+        match self.camera_at() {
+            Some(at) => (at == 0, at == self.cameras.len()),
+            // From a camera that is gone, left is back to Automatic.
+            None => (false, self.cameras.is_empty()),
+        }
     }
 
     fn step_camera(&mut self, direction: i32) {
-        let next = self.camera_at() as i32 + direction;
+        let next = match self.camera_at() {
+            Some(at) => at as i32 + direction,
+            None if direction < 0 => 0,
+            None => 1,
+        };
         if next < 0 || next as usize > self.cameras.len() {
             return;
         }
@@ -262,10 +289,133 @@ impl Settings {
         save_camera_pick(self.pick.as_ref());
     }
 
-    fn row(&mut self, c: &mut Canvas, p: &Palette, row: usize, label: &str) -> f32 {
-        let middle = TOP + row as f32 * ROW + ROW / 2.0;
+    fn label(c: &mut Canvas, p: &Palette, middle: f32, label: &str) {
         c.text(label, Font::Body, 24.0, middle, p.sub);
-        middle
+    }
+
+    /// A setting's name, and its value between two buttons.
+    fn setting_row(&mut self, c: &mut Canvas, p: &Palette, top: f32, setting: usize, label: &str, live: bool) {
+        let middle = top + ROW / 2.0;
+        Self::label(c, p, middle, label);
+        let value = self.values.text(setting);
+        let stepper = Stepper {
+            id: SETTING_ROWS + 2 * setting as u32,
+            name: label,
+            value: &value,
+            from: 214.0,
+            to: 380.0,
+            middle,
+            ends: self.values.ends(setting),
+            number: numeric(setting),
+            live,
+        };
+        self.ui.stepper(c, p, stepper);
+    }
+
+    fn switch_row(&mut self, c: &mut Canvas, p: &Palette, top: f32, id: u32, label: &str, on: bool) {
+        self.ui.toggle(c, p, id, [16.0, top, WIDTH - 32.0, ROW], label, on);
+    }
+
+    fn general(&mut self, c: &mut Canvas, p: &Palette) {
+        self.setting_row(c, p, TOP, EVERY, "Check when idle for", true);
+        self.setting_row(c, p, TOP + ROW, WARN, "Warning countdown", true);
+        self.setting_row(c, p, TOP + 2.0 * ROW, ACTION, "If you walk away", true);
+        self.setting_row(c, p, TOP + 3.0 * ROW, DISTANCE, "Sitting distance", true);
+
+        // Camera names are long, so the picker has a line of its own.
+        Self::label(c, p, TOP + 4.0 * ROW + ROW / 2.0, "Camera");
+        let top = TOP + 5.0 * ROW;
+        c.fill(24.0, top + 2.0, WIDTH - 48.0, 34.0, 8.0, p.raise.alpha(0.6));
+        let value = self.camera_name();
+        let stepper = Stepper { id: CAMERA_ROW, name: "Camera", value: &value, from: 27.0, to: WIDTH - 27.0, middle: top + 19.0, ends: self.camera_ends(), number: false, live: true };
+        self.ui.stepper(c, p, stepper);
+
+        let on = self.values.get(GAMING) != 0;
+        self.switch_row(c, p, TOP + 6.0 * ROW, PLAYING, "Pause while gaming", on);
+        let on = self.values.signs_in();
+        self.switch_row(c, p, TOP + 7.0 * ROW, SIGN_IN, "Start with Windows", on);
+    }
+
+    fn popup(&mut self, c: &mut Canvas, p: &Palette) {
+        self.setting_row(c, p, TOP, SHOW, "Show the popup", true);
+        self.setting_row(c, p, TOP + ROW, DIM, "Dim the screen", true);
+
+        let video = TOP + 2.0 * ROW;
+        c.fill(24.0, video + 6.0, WIDTH - 48.0, 1.0, 0.0, p.line);
+        c.text("While a video plays", Font::SmallBold, 24.0, video + 22.0, p.sub);
+        let top = video + 30.0;
+        self.setting_row(c, p, top, VIDEO, "Check when idle for", true);
+        self.setting_row(c, p, top + ROW, VIDEO_SHOW, "Show the popup", true);
+        self.setting_row(c, p, top + 2.0 * ROW, VIDEO_DIM, "Dim the screen", true);
+
+        let rest = top + 3.0 * ROW;
+        c.fill(24.0, rest + 6.0, WIDTH - 48.0, 1.0, 0.0, p.line);
+        self.setting_row(c, p, rest + 10.0, OTHERS, "Show on external displays", true);
+        let on = self.values.get(SOUND) != 0;
+        self.switch_row(c, p, rest + 10.0 + ROW, TICKING, "Sound in the last 3 seconds", on);
+    }
+
+    fn battery(&mut self, c: &mut Canvas, p: &Palette) {
+        let separate = self.values.get(BATTERY) != 0;
+        self.switch_row(c, p, TOP, SEPARATE, "Use separate settings on battery", separate);
+        c.fill(24.0, TOP + ROW + 4.0, WIDTH - 48.0, 1.0, 0.0, p.line);
+        let fade = c.fade;
+        // Readable even when off, so that what would apply can be seen.
+        c.fade = fade * (0.55 + 0.45 * self.live.v.clamp(0.0, 1.0));
+        for (n, (setting, label)) in BATTERY_SETTINGS.into_iter().enumerate() {
+            self.setting_row(c, p, TOP + (n + 1) as f32 * ROW + 8.0, setting, label, separate);
+        }
+        c.fade = fade;
+
+        let note = match (separate, self.values.on_battery()) {
+            (false, _) => "Off: battery works the same as plugged in",
+            (true, true) => "You are on battery, so these apply now",
+            (true, false) => "You are plugged in. These apply on battery.",
+        };
+        c.text(note, Font::Small, (WIDTH - c.measure(note, Font::Small)) / 2.0, TOP + 6.0 * ROW + 36.0, p.mute);
+    }
+
+    fn more(&mut self, c: &mut Canvas, p: &Palette) {
+        let on = self.values.get(UPDATES) != 0;
+        self.switch_row(c, p, TOP, UPDATING, "Check for updates daily", on);
+        let (label, command) = update_button(&self.values.state);
+        let fade = c.fade;
+        c.fade = if command.is_some() { fade } else { fade * 0.6 };
+        self.ui.button(c, p, CHECK_UPDATES, [24.0, TOP + 48.0, WIDTH - 48.0, 34.0], &label);
+        c.fade = fade;
+        c.text(&self.checked, Font::Small, (WIDTH - c.measure(&self.checked, Font::Small)) / 2.0, TOP + 98.0, p.mute);
+
+        c.fill(24.0, TOP + 120.0, WIDTH - 48.0, 1.0, 0.0, p.line);
+        self.ui.button(c, p, TEST, [24.0, TOP + 134.0, WIDTH - 48.0, 34.0], "Test the camera");
+        self.ui.button(c, p, SETUP, [24.0, TOP + 176.0, WIDTH - 48.0, 34.0], "Run setup again");
+    }
+
+    fn act(&mut self, id: u32) {
+        self.changed = true;
+        match id {
+            CLOSE => self.closing = true,
+            SIGN_IN => self.values.toggle_sign_in(),
+            PLAYING => self.values.flip(GAMING),
+            UPDATING => self.values.flip(UPDATES),
+            SEPARATE => self.values.flip(BATTERY),
+            TICKING => self.values.flip(SOUND),
+            CHECK_UPDATES => {
+                if let (_, Some(command)) = update_button(&self.values.state) {
+                    crate::send(command, 0);
+                }
+            }
+            TEST => crate::open_beside("nodoff-camera-test.exe", &[]),
+            SETUP => {
+                crate::open_beside("nodoff-panel.exe", &["--setup"]);
+                self.closing = true;
+            }
+            id if (TAB..TAB + TABS.len() as u32).contains(&id) => self.turn_to(id - TAB),
+            id if id / 2 == CAMERA_ROW / 2 => self.step_camera(if id % 2 == 0 { -1 } else { 1 }),
+            id if (SETTING_ROWS..SETTING_ROWS + 2 * COUNT as u32).contains(&id) => {
+                self.values.step(((id - SETTING_ROWS) / 2) as usize, if id % 2 == 0 { -1 } else { 1 });
+            }
+            _ => {}
+        }
     }
 }
 
@@ -274,15 +424,15 @@ impl Scene for Settings {
         (WIDTH, HEIGHT)
     }
 
-    fn advance(&mut self, dt: f32, state: State, _now: u64) {
+    fn advance(&mut self, _dt: f32, state: State, now: u64) {
         if let Some(cameras) = self.listing.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cameras = cameras;
             self.listing = None;
             self.changed = true;
         }
-        self.values.update(dt, state);
+        self.values.update(state, now);
         // The countdown ticking by is not something this window shows.
-        let shown = State { since: 0, until: 0, mode: 0, camera: 0, hint: 0, ..state };
+        let shown = State { since: 0, until: 0, mode: 0, camera: 0, hint: 0, asked: 0, why: 0, ..state };
         if self.last != Some(shown) {
             self.last = Some(shown);
             self.changed = true;
@@ -293,11 +443,18 @@ impl Scene for Settings {
             self.changed = true;
         }
         self.marker.t = self.tab as f32;
+        self.live.t = if self.values.get(BATTERY) != 0 { 1.0 } else { 0.0 };
+        if self.tab != 2 {
+            // Nothing to fade while it is not on screen.
+            self.live.snap(self.live.t);
+        }
     }
 
     fn step(&mut self) {
         self.ui.step();
         self.marker.step();
+        self.enter.step();
+        self.live.step();
     }
 
     fn hover(&mut self, at: Option<(f32, f32)>) {
@@ -309,43 +466,26 @@ impl Scene for Settings {
     }
 
     fn release(&mut self, x: f32, y: f32) {
-        let Some(id) = self.ui.release(x, y) else { return };
-        self.changed = true;
-        let way = if id % 2 == 0 { -1 } else { 1 };
-        match id {
-            CLOSE => self.closing = true,
-            GENERAL => self.tab = 0,
-            ON_BATTERY => self.tab = 1,
-            SIGN_IN => self.values.toggle_sign_in(),
-            PLAYING => {
-                let on = self.values.get(GAMING) == 0;
-                self.values.set(GAMING, on.into());
-            }
-            UPDATING => {
-                let on = self.values.get(UPDATES) == 0;
-                self.values.set(UPDATES, on.into());
-            }
-            SEPARATE => {
-                let on = self.values.get(BATTERY) == 0;
-                self.values.set(BATTERY, on.into());
-            }
-            CHECK_UPDATES => {
-                if let (_, Some(command)) = update_button(&self.values.state) {
-                    crate::send(command, 0);
-                }
-            }
-            TEST => crate::open_beside("nodoff-camera-test.exe", &[]),
-            SETUP => {
-                crate::open_beside("nodoff-panel.exe", &["--setup"]);
-                self.closing = true;
-            }
-            10 | 11 => self.values.step(ACTION, way),
-            12 | 13 => self.step_camera(way),
-            14 | 15 => self.values.step(DISTANCE, way),
-            16 | 17 => self.values.step(OTHERS, way),
-            20..=29 => self.values.step(BATTERY_SETTINGS[(id - BATTERY_ROWS) as usize / 2].0, way),
-            _ => {}
+        if let Some(id) = self.ui.release(x, y) {
+            self.act(id);
         }
+    }
+
+    fn wheel(&mut self, x: f32, y: f32, up: bool) {
+        if let Some(id) = self.ui.wheel(x, y, up) {
+            self.act(id);
+        }
+    }
+
+    fn key(&mut self, key: u16, shift: bool) {
+        self.changed = true;
+        if let Some(id) = self.ui.key(key, shift) {
+            self.act(id);
+        }
+    }
+
+    fn news(&mut self) -> Option<String> {
+        self.ui.news()
     }
 
     fn close(&mut self) {
@@ -357,7 +497,8 @@ impl Scene for Settings {
     }
 
     fn dirty(&mut self) -> Dirty {
-        if std::mem::take(&mut self.changed) || self.ui.moving() || !self.marker.settled() {
+        let settled = self.marker.settled() && self.enter.settled() && self.live.settled();
+        if std::mem::take(&mut self.changed) || self.ui.moving() || !settled {
             Dirty::All
         } else {
             Dirty::Nothing
@@ -369,82 +510,35 @@ impl Scene for Settings {
         c.text("Settings", Font::Title, 24.0, 32.0, p.text);
         self.ui.close(c, p, CLOSE, WIDTH - 30.0, 32.0);
 
-        // The two tabs, with a marker that slides under the one showing.
+        // The tabs, with a marker that slides under the one showing.
         c.fill(24.0, 60.0, WIDTH - 48.0, 34.0, 10.0, p.raise);
-        let half = (WIDTH - 48.0 - 6.0) / 2.0;
-        c.fill(27.0 + self.marker.v * half, 63.0, half, 28.0, 8.0, p.text);
-        for (id, i, label) in [(GENERAL, 0, "General"), (ON_BATTERY, 1, "On battery")] {
-            let x = 27.0 + i as f32 * half;
-            let (hover, _) = self.ui.area(id, [x, 63.0, half, 28.0]);
-            let color = if self.tab == i { p.panel } else { p.mute.mix(p.text, hover) };
-            c.text(label, Font::SmallBold, x + (half - c.measure(label, Font::SmallBold)) / 2.0, 77.0, color);
+        if p.contrast {
+            c.outline(24.0, 60.0, WIDTH - 48.0, 34.0, 10.0, 1.0, p.text);
+        }
+        let each = (WIDTH - 48.0 - 6.0) / TABS.len() as f32;
+        c.fill(27.0 + self.marker.v * each, 63.0, each, 28.0, 8.0, p.text);
+        for (i, label) in TABS.into_iter().enumerate() {
+            let x = 27.0 + i as f32 * each;
+            let (hover, _) = self.ui.area(TAB + i as u32, [x, 63.0, each, 28.0]);
+            let picked = if self.tab == i as u32 { ", selected" } else { "" };
+            self.ui.stop(TAB + i as u32, [x, 63.0, each, 28.0], format!("{label}, tab{picked}"));
+            let color = if self.tab == i as u32 { p.panel } else { p.mute.mix(p.text, hover) };
+            c.text(label, Font::SmallBold, x + (each - c.measure(label, Font::SmallBold)) / 2.0, 77.0, color);
         }
 
-        if self.tab == 0 {
-            let middle = self.row(c, p, 0, "If you walk away");
-            let value = self.values.text(ACTION);
-            self.ui.arrows(c, p, ACTION_ROW, &value, 214.0, 380.0, middle, self.values.ends(ACTION));
-
-            let middle = self.row(c, p, 1, "Camera");
-            let (value, at) = (self.camera_name(), self.camera_at());
-            self.ui.arrows(c, p, CAMERA_ROW, &value, 110.0, 380.0, middle, (at == 0, at == self.cameras.len()));
-
-            let middle = self.row(c, p, 2, "Sitting distance");
-            let value = self.values.text(DISTANCE);
-            self.ui.arrows(c, p, DISTANCE_ROW, &value, 214.0, 380.0, middle, self.values.ends(DISTANCE));
-
-            let middle = self.row(c, p, 3, "Show on external displays");
-            let value = self.values.text(OTHERS);
-            self.ui.arrows(c, p, DISPLAYS_ROW, &value, 214.0, 380.0, middle, self.values.ends(OTHERS));
-
-            let middle = self.row(c, p, 4, "Pause while gaming");
-            self.ui.toggle(c, p, PLAYING, WIDTH - 64.0, middle, self.values.get(GAMING) != 0);
-
-            let middle = self.row(c, p, 5, "Start with Windows");
-            self.ui.toggle(c, p, SIGN_IN, WIDTH - 64.0, middle, self.values.signs_in());
-
-            let middle = self.row(c, p, 6, "Check for updates daily");
-            self.ui.toggle(c, p, UPDATING, WIDTH - 64.0, middle, self.values.get(UPDATES) != 0);
-
-            let y = TOP + 7.0 * ROW + 10.0;
-            c.fill(24.0, y, WIDTH - 48.0, 1.0, 0.0, p.line);
-
-            let (label, command) = update_button(&self.values.state);
-            let fade = c.fade;
-            c.fade = if command.is_some() { fade } else { fade * 0.6 };
-            self.ui.button(c, p, CHECK_UPDATES, [24.0, y + 12.0, WIDTH - 48.0, 34.0], &label);
-            c.fade = fade;
-            c.text(&self.checked, Font::Small, (WIDTH - c.measure(&self.checked, Font::Small)) / 2.0, y + 60.0, p.mute);
-
-            self.ui.button(c, p, TEST, [24.0, y + 76.0, WIDTH - 48.0, 34.0], "Test the camera");
-            self.ui.button(c, p, SETUP, [24.0, y + 118.0, WIDTH - 48.0, 34.0], "Run setup again");
-        } else {
-            let separate = self.values.get(BATTERY) != 0;
-            let middle = self.row(c, p, 0, "Use separate settings on battery");
-            self.ui.toggle(c, p, SEPARATE, WIDTH - 64.0, middle, separate);
-            c.fill(24.0, TOP + ROW, WIDTH - 48.0, 1.0, 0.0, p.line);
-            let fade = c.fade;
-            c.fade = if separate { fade } else { fade * 0.35 };
-            for (n, (setting, label)) in BATTERY_SETTINGS.into_iter().enumerate() {
-                let middle = self.row(c, p, n + 1, label);
-                let value = self.values.text(setting);
-                let ends = if separate { self.values.ends(setting) } else { (true, true) };
-                self.ui.arrows(c, p, BATTERY_ROWS + 2 * n as u32, &value, 214.0, 380.0, middle, ends);
-            }
-            c.fade = fade;
-            if !separate {
-                // Nothing to press while the panel's settings are used on battery too.
-                self.ui.forget(BATTERY_ROWS..BATTERY_ROWS + 10);
-            }
+        let dx = (1.0 - self.enter.v) * 16.0 * self.way;
+        c.shift(dx);
+        c.fade = self.enter.v.clamp(0.0, 1.0);
+        match self.tab {
+            0 => self.general(c, p),
+            1 => self.popup(c, p),
+            2 => self.battery(c, p),
+            _ => self.more(c, p),
         }
+        c.fade = 1.0;
+        c.shift(-dx);
 
-        let note = match (self.tab, self.values.get(BATTERY) != 0, self.values.on_battery()) {
-            (0, ..) => "For timing and popups, click the tray icon",
-            (_, false, _) => "Off: battery works the same as plugged in",
-            (_, true, true) => "You are on battery, so these apply now",
-            (_, true, false) => "You are plugged in. These apply on battery.",
-        };
-        c.text(note, Font::Small, (WIDTH - c.measure(note, Font::Small)) / 2.0, HEIGHT - 32.0, p.mute);
+        self.ui.ring(c, p);
 
         // In the corner, so anyone can tell which build they have.
         let version = version_label();
@@ -473,5 +567,17 @@ mod tests {
         let found = State { update: 1_004_000, ..state };
         assert_eq!(update_button(&found), ("Update to 1.4.0".into(), Some(CMD_UPDATE)));
         assert_eq!(update_button(&State { updating: UPDATE_DOWNLOADING, ..found }).1, None);
+    }
+
+    #[test]
+    fn an_unplugged_camera_can_still_be_stepped_away_from() {
+        let webcam = Pick { infrared: false, name: "Webcam".into() };
+        let mut settings = Settings::with(vec![webcam.clone()]);
+        assert_eq!((settings.camera_at(), settings.camera_ends()), (Some(0), (true, false)));
+        settings.pick = Some(webcam);
+        assert_eq!((settings.camera_at(), settings.camera_ends()), (Some(1), (false, true)));
+        settings.pick = Some(Pick { infrared: true, name: "Gone".into() });
+        assert_eq!((settings.camera_at(), settings.camera_ends()), (None, (false, false)));
+        assert_eq!(settings.camera_name(), "Gone (not connected)");
     }
 }

@@ -275,6 +275,14 @@ impl Pc {
         sleep(Duration::from_millis(500));
     }
 
+    /// Presses a key in a window, as the keyboard would.
+    fn press(&self, window: HWND, key: usize) {
+        unsafe {
+            let _ = PostMessageW(Some(window), WM_KEYDOWN, WPARAM(key), LPARAM(0));
+        }
+        sleep(Duration::from_millis(300));
+    }
+
     fn saved(&self, file: &str) -> String {
         std::fs::read_to_string(self.data().join(file)).unwrap_or_default()
     }
@@ -378,6 +386,7 @@ fn a_dark_or_covered_camera_never_sleeps() {
     pc.set("person", "dark").start();
     pc.until_logged("could not check, so staying awake", 15);
     pc.until("the unavailable state", 3, |pc| pc.state().mode == UNAVAILABLE);
+    assert_eq!(pc.state().why, WHY_DARK);
     pc.wait(8);
     assert!(pc.asked().is_empty());
 }
@@ -417,6 +426,7 @@ fn a_camera_in_use_elsewhere_is_left_alone() {
     let mut pc = Pc::new();
     pc.set("camera_user", "meeting.exe").start();
     pc.until_logged("camera in use by meeting.exe", 15);
+    pc.until("to say so", 3, |pc| pc.state().why == WHY_IN_USE);
     pc.wait(3);
     assert_eq!(pc.count("camera"), 0);
     assert!(pc.asked().is_empty());
@@ -591,6 +601,18 @@ fn pausing_stops_the_checks_and_resuming_brings_them_back() {
     pc.command(CMD_PAUSE, 0);
     pc.until_logged("resumed", 5);
     pc.until_signal("camera 2500", 20);
+
+    // A length of its own, then one with no end.
+    pc.command(CMD_PAUSE, 30);
+    pc.until_logged("paused for 30 minutes", 5);
+    pc.until("half an hour", 5, |pc| pc.state().mode == PAUSED && (pc.state().until - pc.state().since).abs_diff(1_800_000) < 5_000);
+    pc.command(CMD_PAUSE, PAUSE_FOREVER);
+    pc.until_logged("paused until resumed", 5);
+    pc.wait(3);
+    let state = pc.state();
+    assert!(state.mode == PAUSED && !state.lid_paused() && state.until - state.since > ENDLESS_MS, "until resumed");
+    pc.command(CMD_PAUSE, 0);
+    pc.until("watching again", 5, |pc| pc.state().mode != PAUSED);
 }
 
 #[test]
@@ -678,7 +700,7 @@ fn the_camera_test_holds_off_checks() {
     pc.typing().start();
     pc.command(CMD_TEST, 0);
     pc.until("the camera test", 10, |_| find(TEST_CLASS).is_some());
-    pc.until_signal("camera 10000 100 55 5 --show", 10);
+    pc.until_signal("camera 600000 100 55 5 --show", 10);
     pc.set("input_at", 0);
     pc.wait(5);
     assert_eq!(pc.count("camera 2500"), 0);
@@ -729,23 +751,27 @@ fn the_tray_panel_buttons_work() {
     pc.typing().start();
     let panel = pc.open(&[], PANEL_CLASS);
 
-    // Plus on "Check for you every".
-    pc.click(panel, WIDTH, 310.0, 122.0);
+    // Plus on "Check when idle for".
+    pc.click(panel, WIDTH, 310.0, 144.0);
     pc.until("every 30 s", 5, |pc| pc.saved("settings.txt").contains("every=30"));
     // Minus on it again.
-    pc.click(panel, WIDTH, 194.0, 122.0);
+    pc.click(panel, WIDTH, 194.0, 144.0);
     pc.until("every 15 s", 5, |pc| pc.saved("settings.txt").contains("every=15"));
     // Check now.
-    pc.click(panel, WIDTH, 170.0, 492.0);
+    pc.click(panel, WIDTH, 170.0, 324.0);
     pc.until_logged("check now: nobody", 10);
     pc.wait(3);
-    // Pause, and resume.
-    pc.click(panel, WIDTH, 60.0, 492.0);
+    // Pause, choosing how long, and resume.
+    pc.click(panel, WIDTH, 60.0, 324.0);
+    pc.click(panel, WIDTH, 109.0, 324.0);
     pc.until_logged("paused for 1 hour", 5);
-    pc.click(panel, WIDTH, 60.0, 492.0);
+    pc.click(panel, WIDTH, 60.0, 324.0);
     pc.until_logged("resumed", 5);
-    // Quit.
-    pc.click(panel, WIDTH, 279.0, 492.0);
+    // Quit asks first.
+    pc.click(panel, WIDTH, 279.0, 324.0);
+    pc.wait(1);
+    assert!(!pc.logged("stopped"), "one click must not quit");
+    pc.click(panel, WIDTH, 279.0, 324.0);
     pc.until_logged("stopped", 10);
     pc.until("Nodoff to be gone", 10, |_| find(APP_CLASS).is_none());
 }
@@ -758,35 +784,52 @@ fn the_settings_window_changes_settings() {
     let window = pc.open(&["--settings"], SETTINGS_CLASS);
     let row = |n: u32| 130.0 + 40.0 * n as f32;
     let expect = |pc: &mut Pc, line: &str| pc.until(line, 5, |pc| pc.saved("settings.txt").lines().any(|l| l == line));
+    let tab = |n: u32| 70.0 + 87.0 * n as f32;
 
-    // If you walk away: the next choice.
+    // Check when idle for, and the warning: plus.
     pc.click(window, WIDTH, 366.0, row(0));
-    expect(&mut pc, "action=2");
-    // Camera: from Automatic to the first one.
+    expect(&mut pc, "every=30");
     pc.click(window, WIDTH, 366.0, row(1));
-    pc.until("the camera", 5, |pc| pc.saved("camera.txt") == "ir\tFake infrared camera\n");
-    // Sitting distance.
+    expect(&mut pc, "warn=10");
+    // If you walk away: the next choice.
     pc.click(window, WIDTH, 366.0, row(2));
+    expect(&mut pc, "action=2");
+    // Sitting distance.
+    pc.click(window, WIDTH, 366.0, row(3));
     expect(&mut pc, "distance=2");
-    // Show on external displays.
-    pc.click(window, WIDTH, 228.0, row(3));
-    expect(&mut pc, "other_displays=0");
+    // Camera: from Automatic to the first one, on the line under its name.
+    pc.click(window, WIDTH, 359.0, row(5));
+    pc.until("the camera", 5, |pc| pc.saved("camera.txt") == "ir\tFake infrared camera\n");
     // Pause while gaming.
-    pc.click(window, WIDTH, 356.0, row(4));
-    expect(&mut pc, "gaming=0");
-    // Start with Windows.
-    pc.click(window, WIDTH, 356.0, row(5));
-    pc.until("starting with Windows", 5, |pc| pc.state().autostart == 1);
-    // Check for updates daily.
     pc.click(window, WIDTH, 356.0, row(6));
-    expect(&mut pc, "updates=1");
+    expect(&mut pc, "gaming=0");
+    // Start with Windows: the whole row is the switch.
+    pc.click(window, WIDTH, 100.0, row(7));
+    pc.until("starting with Windows", 5, |pc| pc.state().autostart == 1);
 
-    // The battery tab: separate settings, then one of them.
-    pc.click(window, WIDTH, 286.0, 77.0);
+    // What shows on screen.
+    pc.click(window, WIDTH, tab(1), 77.0);
+    pc.click(window, WIDTH, 366.0, row(0));
+    expect(&mut pc, "show=1");
+    // External displays, then the sound.
+    pc.click(window, WIDTH, 228.0, 370.0);
+    expect(&mut pc, "other_displays=0");
+    pc.click(window, WIDTH, 356.0, 410.0);
+    expect(&mut pc, "sound=1");
+
+    // The battery tab: separate settings start as copies, then one of them.
+    pc.click(window, WIDTH, tab(2), 77.0);
     pc.click(window, WIDTH, 356.0, row(0));
     expect(&mut pc, "battery=1");
-    pc.click(window, WIDTH, 366.0, row(1));
-    expect(&mut pc, "battery_every=120");
+    expect(&mut pc, "battery_every=30");
+    expect(&mut pc, "battery_warn=10");
+    pc.click(window, WIDTH, 366.0, 178.0);
+    expect(&mut pc, "battery_every=60");
+
+    // Check for updates daily.
+    pc.click(window, WIDTH, tab(3), 77.0);
+    pc.click(window, WIDTH, 356.0, row(0));
+    expect(&mut pc, "updates=1");
 
     // Close.
     pc.click(window, WIDTH, 370.0, 32.0);
@@ -798,8 +841,87 @@ fn the_settings_window_starts_the_camera_test() {
     let mut pc = Pc::new();
     pc.typing().start();
     let window = pc.open(&["--settings"], SETTINGS_CLASS);
-    pc.click(window, 400.0, 200.0, 493.0);
+    // The More tab, then its button.
+    pc.click(window, 400.0, 331.0, 77.0);
+    pc.click(window, 400.0, 200.0, 261.0);
     pc.until("the camera test", 10, |_| find(TEST_CLASS).is_some());
+}
+
+// ---------------------------------------------------------------- keyboard, screen readers, sizes
+
+const ENTER: usize = 0x0D;
+const ESCAPE: usize = 0x1B;
+const RIGHT: usize = 0x27;
+const DOWN: usize = 0x28;
+
+#[test]
+fn the_settings_window_works_by_keyboard() {
+    let mut pc = Pc::new();
+    pc.typing().start();
+    let window = pc.open(&["--settings"], SETTINGS_CLASS);
+    // Past Close and the four tabs to the first setting.
+    for _ in 0..6 {
+        pc.press(window, DOWN);
+    }
+    pc.until_signal("say Check when idle for, 15 s", 5);
+    pc.press(window, RIGHT);
+    pc.until("every 30 s", 5, |pc| pc.saved("settings.txt").contains("every=30"));
+    pc.until_signal("say Check when idle for, 30 s", 5);
+    pc.press(window, ESCAPE);
+    pc.until("the window to close", 5, |_| find(SETTINGS_CLASS).is_none());
+}
+
+#[test]
+fn the_tray_panel_works_by_keyboard() {
+    let mut pc = Pc::new();
+    pc.typing().start();
+    let panel = pc.open(&[], PANEL_CLASS);
+    pc.until_signal("say Nodoff. Ready.", 5);
+    // Past the gear and Close to the first setting.
+    for _ in 0..3 {
+        pc.press(panel, DOWN);
+    }
+    pc.press(panel, RIGHT);
+    pc.until("every 30 s", 5, |pc| pc.saved("settings.txt").contains("every=30"));
+    // Down to Pause; Enter offers the lengths, starting on an hour.
+    for _ in 0..3 {
+        pc.press(panel, DOWN);
+    }
+    pc.press(panel, ENTER);
+    pc.until_signal("say Pause 1 hour, button", 5);
+    pc.press(panel, ENTER);
+    pc.until_logged("paused for 1 hour", 5);
+    pc.wait(1);
+    pc.press(panel, ENTER);
+    pc.until_logged("resumed", 5);
+}
+
+#[test]
+fn windows_text_size_enlarges_the_windows() {
+    let width = |percent: u32| {
+        let mut pc = Pc::new();
+        pc.set("text_scale", percent).typing().start();
+        let window = pc.open(&["--settings"], SETTINGS_CLASS);
+        let mut area = RECT::default();
+        unsafe { GetClientRect(window, &mut area) }.unwrap();
+        area.right
+    };
+    assert!(width(125) > width(100));
+}
+
+#[test]
+fn the_warning_is_read_to_a_screen_reader() {
+    let mut pc = Pc::new();
+    pc.start();
+    pc.until_signal("say Sleeping in ", 25);
+    assert!(pc.signals().iter().any(|s| s.ends_with("seconds. Press a key or move the mouse to stay.")), "{:?}", pc.signals());
+}
+
+#[test]
+fn high_contrast_still_works() {
+    let mut pc = Pc::new();
+    pc.set("high_contrast", 1).setting("warn", 5).start();
+    pc.until_signal("suspend", 30);
 }
 
 // ---------------------------------------------------------------- external displays
@@ -841,7 +963,7 @@ fn darkest(pc: &mut Pc, what: &str, mut done: impl FnMut(&mut Pc) -> bool) -> (u
 fn the_warning_reaches_every_screen() {
     let mut pc = Pc::new();
     two_screens(&mut pc).setting("warn", 10).start();
-    pc.until("the laptop's popup", 15, |pc| popup(pc, LAPTOP) == "Still nobody");
+    pc.until("the laptop's popup", 15, |pc| popup(pc, LAPTOP) == "Sleeping soon");
     assert_eq!(popup(&pc, MONITOR), "Look at the laptop");
     // 45% black, out of 255.
     pc.until("both screens dimmed", 8, |_| dimming().values().filter(|&&a| a >= 100).count() == 2);
@@ -852,7 +974,7 @@ fn the_warning_reaches_every_screen() {
 #[test]
 fn every_check_can_reach_the_external_screen() {
     let mut pc = Pc::new();
-    two_screens(&mut pc).setting("dim", 2).setting("other_displays", 1).set("person", "face").typing().start();
+    two_screens(&mut pc).setting("dim", 2).setting("show", 1).setting("other_displays", 1).set("person", "face").typing().start();
     pc.command(CMD_CHECK, 0);
     let (mut laptop, mut monitor) = (String::new(), String::new());
     let dim = darkest(&mut pc, "the check to end", |pc| {
@@ -892,7 +1014,7 @@ fn the_external_screen_can_be_kept_for_the_warning() {
 fn a_plug_in_camera_leaves_the_laptop_screen_out_of_the_popup() {
     let mut pc = Pc::new();
     two_screens(&mut pc).set("external_camera", 1).setting("warn", 10).start();
-    pc.until("the popup on the main screen", 15, |pc| popup(pc, MONITOR) == "Still nobody");
+    pc.until("the popup on the main screen", 15, |pc| popup(pc, MONITOR) == "Sleeping soon");
     assert_eq!(popup(&pc, LAPTOP), "-");
 }
 
@@ -903,11 +1025,30 @@ fn dimming_and_the_popup_can_be_turned_off() {
     let dim = darkest(&mut pc, "the warning", |pc| {
         let seen = popup(pc, LAPTOP) != "-";
         assert!(!seen || pc.logged("showing the warning"), "a popup during the check");
-        popup(pc, LAPTOP) == "Still nobody"
+        popup(pc, LAPTOP) == "Sleeping soon"
     });
     pc.wait(2);
     assert_eq!(dim, (0, 0));
     assert!(dimming().is_empty(), "no sheets at all");
+}
+
+#[test]
+fn a_check_asked_for_is_shown_even_when_checks_are_silent() {
+    let mut pc = Pc::new();
+    two_screens(&mut pc).setting("dim", 0).setting("show", 0).set("person", "face").typing().start();
+    pc.command(CMD_CHECK, 0);
+    pc.until("the answer", 10, |pc| popup(pc, LAPTOP) == "There you are");
+}
+
+#[test]
+fn the_last_seconds_tick_when_wanted() {
+    for (sound, ticks) in [(0, 0), (1, 3)] {
+        let mut pc = Pc::new();
+        pc.setting("sound", sound).setting("warn", 5).start();
+        pc.until_signal("suspend", 30);
+        pc.wait(1);
+        assert_eq!(pc.count("tick"), ticks, "sound={sound}");
+    }
 }
 
 // ---------------------------------------------------------------- updates

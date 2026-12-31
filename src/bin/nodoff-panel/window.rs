@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use windows::core::{Result, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::Sleep;
@@ -15,13 +15,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::canvas::{Canvas, Palette, DARK, LIGHT};
+use crate::canvas::{palette, Canvas, Palette};
 use crate::motion::{Spring, STEP};
 use crate::panel::{shadow, MARGIN};
 use crate::shared::*;
-use crate::{animations, monitor, next_frame, push, Event, EVENTS};
+use crate::{animations, monitor, next_frame, push, speak, Event, EVENTS};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_DPICHANGED: u32 = 0x02E0;
 /// Dragging anywhere this high up that is not a control moves the window.
 const TITLE_BAR: f32 = 70.0;
 
@@ -42,6 +43,16 @@ pub trait Scene {
     /// True if a control was pressed.
     fn press(&mut self, x: f32, y: f32) -> bool;
     fn release(&mut self, x: f32, y: f32);
+    /// A notch of the mouse wheel; true is up.
+    fn wheel(&mut self, _x: f32, _y: f32, _up: bool) {}
+    /// A key other than Esc.
+    fn key(&mut self, _key: u16, _shift: bool) {}
+    /// What a screen reader should be told, if anything has changed for it.
+    fn news(&mut self) -> Option<String> {
+        None
+    }
+    /// Windows is set to show no animations: skip any that only decorate.
+    fn still(&mut self) {}
     fn close(&mut self);
     fn closing(&self) -> bool;
     /// How much of the next frame would differ from the last one drawn.
@@ -76,7 +87,14 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
             push(Event::Up(x, y));
         }
+        WM_MOUSEWHEEL => push(crate::wheel(window, w, x, y)),
+        WM_DPICHANGED => {
+            // SAFETY: with this message Windows passes a rectangle in lparam.
+            let suggested = unsafe { *(l.0 as *const RECT) };
+            push(Event::Dpi((w.0 & 0xffff) as f32 / 96.0, suggested.left, suggested.top));
+        }
         WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => push(Event::Close),
+        WM_KEYDOWN => push(crate::key(w)),
         WM_CLOSE => push(Event::Close),
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
@@ -111,7 +129,7 @@ pub fn run(scene: &mut dyn Scene, class: PCWSTR, title: PCWSTR) -> Result<()> {
     }
     let Some(shared) = Shared::open() else { return Ok(()) };
     let light = light_theme(windows::core::w!("AppsUseLightTheme"));
-    let palette = if light { &LIGHT } else { &DARK };
+    let palette = &palette(light);
     let moving = animations();
 
     let window = create(class, title)?;
@@ -123,13 +141,20 @@ pub fn run(scene: &mut dyn Scene, class: PCWSTR, title: PCWSTR) -> Result<()> {
     let (width, height) = scene.size();
     let (outer_w, outer_h) = (width + 2.0 * MARGIN, height + 2.0 * MARGIN);
     // Smaller, rather than off the edge, on a short screen.
-    dpi = dpi.min((work.bottom - work.top) as f32 / outer_h).min((work.right - work.left) as f32 / outer_w);
+    let fits = |dpi: f32, work: RECT| dpi.min((work.bottom - work.top) as f32 / outer_h).min((work.right - work.left) as f32 / outer_w);
+    let larger = text_scale();
+    dpi = fits(dpi * larger, work);
     let origin = POINT {
         x: (work.left + work.right - (outer_w * dpi) as i32) / 2,
         y: (work.top + work.bottom - (outer_h * dpi) as i32) / 2,
     };
     let mut canvas = Canvas::new((outer_w * dpi).ceil() as i32, (outer_h * dpi).ceil() as i32)?;
-    let local = |x: i32, y: i32| (x as f32 / dpi - MARGIN, y as f32 / dpi - MARGIN);
+    let local = |dpi: f32, x: i32, y: i32| (x as f32 / dpi - MARGIN, y as f32 / dpi - MARGIN);
+    // Where to put it on the next frame, after moving to a screen with another scale.
+    let mut place = None;
+    if !moving {
+        scene.still();
+    }
 
     let mut open = Spring::new(if moving { 0.0 } else { 1.0 }, 420.0, 36.0);
     open.t = 1.0;
@@ -146,10 +171,10 @@ pub fn run(scene: &mut dyn Scene, class: PCWSTR, title: PCWSTR) -> Result<()> {
         }
         for event in EVENTS.with_borrow_mut(std::mem::take) {
             match event {
-                Event::Move(x, y) => scene.hover(Some(local(x, y))),
+                Event::Move(x, y) => scene.hover(Some(local(dpi, x, y))),
                 Event::Leave => scene.hover(None),
                 Event::Down(x, y) => {
-                    let (x, y) = local(x, y);
+                    let (x, y) = local(dpi, x, y);
                     // A quick tap may already be over: moving then would stick the window to the pointer.
                     let held = unsafe { GetKeyState(i32::from(VK_LBUTTON.0)) } < 0;
                     if !scene.press(x, y) && (0.0..TITLE_BAR).contains(&y) && held {
@@ -160,9 +185,21 @@ pub fn run(scene: &mut dyn Scene, class: PCWSTR, title: PCWSTR) -> Result<()> {
                     }
                 }
                 Event::Up(x, y) => {
-                    let (x, y) = local(x, y);
+                    let (x, y) = local(dpi, x, y);
                     scene.release(x, y);
                 }
+                Event::Wheel(x, y, up) => {
+                    let (x, y) = local(dpi, x, y);
+                    scene.wheel(x, y, up);
+                }
+                Event::Dpi(scale, left, top) => {
+                    let (work, _) = monitor(POINT { x: left, y: top }, MONITOR_DEFAULTTONEAREST);
+                    dpi = fits(scale * larger, work);
+                    canvas = Canvas::new((outer_w * dpi).ceil() as i32, (outer_h * dpi).ceil() as i32)?;
+                    place = Some(POINT { x: left, y: top });
+                    shown = false;
+                }
+                Event::Key(key, shift) => scene.key(key, shift),
                 Event::Close => scene.close(),
             }
         }
@@ -181,16 +218,16 @@ pub fn run(scene: &mut dyn Scene, class: PCWSTR, title: PCWSTR) -> Result<()> {
             }
             continue;
         }
-        let elapsed = last.elapsed().as_secs_f32().min(0.05);
+        // Timers go by the real time; the springs by frames, or far ahead where animations are off.
+        let elapsed = last.elapsed().as_secs_f32().min(1.0);
         last = Instant::now();
-        let dt = if moving { elapsed } else { 2.0 };
-        scene.advance(dt, shared.read(), now_ms());
+        scene.advance(elapsed, shared.read(), now_ms());
         if scene.closing() {
             open.tune(900.0, 60.0);
             open.t = 0.0;
         }
         let fading = !open.settled();
-        acc += dt;
+        acc += if moving { elapsed.min(0.05) } else { 2.0 };
         while acc >= STEP {
             acc -= STEP;
             scene.step();
@@ -217,13 +254,17 @@ pub fn run(scene: &mut dyn Scene, class: PCWSTR, title: PCWSTR) -> Result<()> {
                 None => {
                     shadow(&mut canvas, width, height, 16.0, if light { 0.007 } else { 0.028 });
                     canvas.fill(0.0, 0.0, width, height, 16.0, palette.panel);
-                    canvas.outline(0.5, 0.5, width - 1.0, height - 1.0, 15.5, 1.0, palette.line);
+                    let edge = if palette.contrast { palette.text } else { palette.line };
+                    canvas.outline(0.5, 0.5, width - 1.0, height - 1.0, 15.5, 1.0, edge);
                     scene.draw(&mut canvas, palette);
                 }
             }
             canvas.end();
             // Placed once; afterwards it stays wherever it has been dragged.
-            canvas.present(window, (!shown).then_some(origin), (open.v * 1.35).clamp(0.0, 1.0));
+            canvas.present(window, (!shown).then_some(place.unwrap_or(origin)), (open.v * 1.35).clamp(0.0, 1.0));
+        }
+        if let Some(text) = scene.news() {
+            speak::say(window, &text);
         }
         if !shown {
             shown = true;

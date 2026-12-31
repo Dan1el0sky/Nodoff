@@ -8,13 +8,15 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 
 use crate::cameras::{self, Feed, Frame};
 use crate::canvas::{cover, Canvas, Font, Palette, Rgba, Seg};
 use crate::motion::{sweep, Spring};
+use crate::panel::numeric;
 use crate::settings::Values;
 use crate::shared::*;
-use crate::ui::{fit, Ui};
+use crate::ui::{fit, Stepper, Ui};
 use crate::window::{Dirty, Scene};
 
 pub const WIDTH: f32 = 520.0;
@@ -33,10 +35,13 @@ const NEXT: u32 = 3;
 const SIGN_IN: u32 = 4;
 const TIMING: u32 = 10;
 const CAMERAS: u32 = 40;
+/// With more cameras than fit as a list, a single picker: this button, and the one after it.
+const PICKER: u32 = 50;
+const LISTED: usize = 3;
 /// How long there has to be nothing to see before it counts as covered. Cameras start out black.
 const COVERED_AFTER: f32 = 1.5;
 const TIMING_ROWS: [(usize, &str); 4] =
-    [(EVERY, "Check for you every"), (WARN, "Warning countdown"), (ACTION, "If you walk away"), (DISTANCE, "Sitting distance")];
+    [(EVERY, "Check when idle for"), (WARN, "Warning countdown"), (ACTION, "If you walk away"), (DISTANCE, "Sitting distance")];
 
 pub struct Setup {
     ui: Ui,
@@ -109,6 +114,11 @@ impl Setup {
         self.changed = true;
     }
 
+    /// The place of the pick in "Automatic, then every camera".
+    fn chosen(&self) -> usize {
+        self.pick.as_ref().and_then(|pick| self.cameras.iter().position(|c| c == pick)).map_or(0, |i| i + 1)
+    }
+
     fn choose(&mut self, index: usize) {
         let pick = (index > 0).then(|| self.cameras.get(index - 1).cloned()).flatten();
         if pick != self.pick {
@@ -125,7 +135,8 @@ impl Setup {
         match self.step {
             0 => [190.0, 66.0, 140.0, 140.0],
             1 => self.face_box().unwrap_or([VIEW[0] + 16.0, VIEW[1] + 16.0, VIEW[2] - 32.0, VIEW[3] - 32.0]),
-            2 => [432.0, 52.0, 42.0, 42.0],
+            // Beside the title.
+            2 => [40.0, 53.0, 34.0, 34.0],
             _ => TRAY_ICON,
         }
     }
@@ -208,7 +219,7 @@ impl Setup {
         if self.step > 0 {
             self.ui.quiet(c, p, BACK, [24.0, HEIGHT - 48.0, 80.0, 36.0], "Back");
         }
-        let label = ["Set up", "Continue", "Continue", "Finish"][self.step];
+        let label = ["Get started", "Continue", "Continue", "Finish"][self.step];
         self.ui.primary(c, p, NEXT, [WIDTH - 144.0, HEIGHT - 48.0, 120.0, 36.0], label);
     }
 
@@ -219,7 +230,13 @@ impl Setup {
         centred(c, "Your PC nods off", Font::Large, 268.0, p.text);
         centred(c, "when you walk away", Font::Large, 302.0, p.text);
         centred(c, "When you stop typing, Nodoff takes a quick look.", Font::Body, 358.0, p.sub);
-        centred(c, "If nobody is there, it warns you first, then sleeps.", Font::Body, 382.0, p.sub);
+        let then = match self.values.get(ACTION) {
+            ACTION_HIBERNATE => "hibernates",
+            ACTION_LOCK => "locks",
+            ACTION_SCREEN_OFF => "turns the screen off",
+            _ => "sleeps",
+        };
+        centred(c, &format!("If nobody is there, it warns you first, then {then}."), Font::Body, 382.0, p.sub);
         centred(c, "Camera pictures are never saved or sent anywhere.", Font::Body, 424.0, p.mute);
     }
 
@@ -235,13 +252,24 @@ impl Setup {
         }
 
         let (verdict, good) = self.verdict();
-        c.fill(42.0, 358.0, 8.0, 8.0, 4.0, if good { p.text } else { p.amber });
+        c.fill(42.0, 358.0, 8.0, 8.0, 4.0, if good { p.good } else { p.amber });
         c.text(verdict, Font::SmallBold, 58.0, 362.0, p.text);
 
-        let chosen = self.pick.as_ref().and_then(|pick| self.cameras.iter().position(|c| c == pick)).map_or(0, |i| i + 1);
-        for index in 0..=self.cameras.len().min(3) {
+        let chosen = self.chosen();
+        if self.cameras.len() > LISTED {
+            c.fill(32.0, 382.0, WIDTH - 64.0, 34.0, 8.0, p.raise);
+            let name = chosen.checked_sub(1).map_or("Automatic", |i| &self.cameras[i].name);
+            let ends = (chosen == 0, chosen == self.cameras.len());
+            let stepper = Stepper { id: PICKER, name: "Camera", value: name, from: 35.0, to: WIDTH - 35.0, middle: 399.0, ends, number: false, live: true };
+            self.ui.stepper(c, p, stepper);
+            return;
+        }
+        for index in 0..=self.cameras.len() {
             let top = 382.0 + index as f32 * 36.0;
             let (hover, size) = self.ui.area(CAMERAS + index as u32, [32.0, top, WIDTH - 64.0, 34.0]);
+            let named = index.checked_sub(1).map_or("Automatic", |i| &self.cameras[i].name);
+            let picked = if index == chosen { ", chosen" } else { "" };
+            self.ui.stop(CAMERAS + index as u32, [32.0, top, WIDTH - 64.0, 34.0], format!("{named}, camera{picked}"));
             c.zoom(size.max(0.98), WIDTH / 2.0, top + 17.0);
             c.fill(32.0, top, WIDTH - 64.0, 34.0, 8.0, p.raise.alpha(if index == chosen { 1.0 } else { hover * 0.6 }));
             c.circle(52.0, top + 17.0, 7.0, 1.5, if index == chosen { p.text } else { p.mute });
@@ -259,12 +287,14 @@ impl Setup {
     }
 
     fn timing(&mut self, c: &mut Canvas, p: &Palette) {
-        c.text("Set your timing", Font::Large, 40.0, 70.0, p.text);
+        c.text("Set your timing", Font::Large, 88.0, 70.0, p.text);
         for (row, (setting, label)) in TIMING_ROWS.into_iter().enumerate() {
             let middle = 144.0 + row as f32 * 48.0;
             c.text(label, Font::Body, 40.0, middle, p.sub);
             let value = self.values.text(setting);
-            self.ui.arrows(c, p, TIMING + 2 * row as u32, &value, 318.0, 486.0, middle, self.values.ends(setting));
+            let ends = self.values.ends(setting);
+            let stepper = Stepper { id: TIMING + 2 * row as u32, name: label, value: &value, from: 318.0, to: 486.0, middle, ends, number: numeric(setting), live: true };
+            self.ui.stepper(c, p, stepper);
         }
         c.fill(40.0, 340.0, WIDTH - 80.0, 1.0, 0.0, p.line);
         // The wait without input, about 3 s for the first look, then the warning.
@@ -277,7 +307,8 @@ impl Setup {
     }
 
     fn finish(&mut self, c: &mut Canvas, p: &Palette) {
-        c.text("Nodoff is by the clock", Font::Large, 40.0, 62.0, p.text);
+        c.text("You're all set", Font::Large, 40.0, 52.0, p.text);
+        c.text("Nodoff now waits by the clock.", Font::Body, 40.0, 88.0, p.mute);
         // A piece of taskbar, with the icon where it will be.
         c.fill(40.0, 126.0, WIDTH - 80.0, 56.0, 12.0, p.raise);
         let middle = 154.0;
@@ -294,8 +325,8 @@ impl Setup {
 
         for (i, (title, detail)) in [
             ("Click its icon", "for what it is doing and the everyday settings."),
-            ("Press the gear", "for battery, camera and what happens when you leave."),
-            ("Right-click", "to check now, pause for an hour or quit."),
+            ("Press the gear", "for the popup, battery, camera and more."),
+            ("Right-click", "to check now, pause, test the camera or quit."),
             ("Not there?", "Look under the ^ arrow and drag it onto the taskbar."),
         ]
         .into_iter()
@@ -306,8 +337,27 @@ impl Setup {
             c.text(detail, Font::Body, 40.0, y + 19.0, p.mute);
         }
         c.fill(40.0, 430.0, WIDTH - 80.0, 1.0, 0.0, p.line);
-        c.text("Start with Windows", Font::Body, 40.0, 464.0, p.sub);
-        self.ui.toggle(c, p, SIGN_IN, WIDTH - 80.0, 464.0, self.values.signs_in());
+        let on = self.values.signs_in();
+        self.ui.toggle(c, p, SIGN_IN, [32.0, 444.0, WIDTH - 64.0, 40.0], "Start with Windows", on);
+    }
+
+    fn act(&mut self, id: u32) {
+        self.changed = true;
+        match id {
+            CLOSE => self.closing = true,
+            BACK => self.go_to(self.step.saturating_sub(1)),
+            NEXT if self.step + 1 < STEPS => self.go_to(self.step + 1),
+            NEXT => self.closing = true,
+            SIGN_IN => self.values.toggle_sign_in(),
+            10..=17 => {
+                let setting = TIMING_ROWS[(id - TIMING) as usize / 2].0;
+                self.values.step(setting, if id % 2 == 0 { -1 } else { 1 });
+            }
+            40..=43 => self.choose((id - CAMERAS) as usize),
+            PICKER => self.choose(self.chosen().saturating_sub(1)),
+            id if id == PICKER + 1 => self.choose((self.chosen() + 1).min(self.cameras.len())),
+            _ => {}
+        }
     }
 
     /// The four corners, and on the first and last steps the dot.
@@ -355,7 +405,7 @@ impl Scene for Setup {
         (WIDTH, HEIGHT)
     }
 
-    fn advance(&mut self, dt: f32, state: State, _now: u64) {
+    fn advance(&mut self, dt: f32, state: State, now: u64) {
         self.age += dt;
         if let Some(cameras) = self.listing.as_ref().and_then(|r| r.try_recv().ok()) {
             self.cameras = cameras;
@@ -363,8 +413,8 @@ impl Scene for Setup {
             self.listed = true;
             self.changed = true;
         }
-        self.values.update(dt, state);
-        let shown = State { since: 0, until: 0, mode: 0, camera: 0, hint: 0, ..state };
+        self.values.update(state, now);
+        let shown = State { since: 0, until: 0, mode: 0, camera: 0, hint: 0, asked: 0, why: 0, ..state };
         if self.last != Some(shown) {
             self.last = Some(shown);
             self.changed = true;
@@ -422,21 +472,33 @@ impl Scene for Setup {
     }
 
     fn release(&mut self, x: f32, y: f32) {
-        let Some(id) = self.ui.release(x, y) else { return };
-        self.changed = true;
-        match id {
-            CLOSE => self.closing = true,
-            BACK => self.go_to(self.step.saturating_sub(1)),
-            NEXT if self.step + 1 < STEPS => self.go_to(self.step + 1),
-            NEXT => self.closing = true,
-            SIGN_IN => self.values.toggle_sign_in(),
-            10..=17 => {
-                let setting = TIMING_ROWS[(id - TIMING) as usize / 2].0;
-                self.values.step(setting, if id % 2 == 0 { -1 } else { 1 });
-            }
-            40..=43 => self.choose((id - CAMERAS) as usize),
-            _ => {}
+        if let Some(id) = self.ui.release(x, y) {
+            self.act(id);
         }
+    }
+
+    fn wheel(&mut self, x: f32, y: f32, up: bool) {
+        if let Some(id) = self.ui.wheel(x, y, up) {
+            self.act(id);
+        }
+    }
+
+    fn key(&mut self, key: u16, shift: bool) {
+        self.changed = true;
+        // Enter on a fresh screen goes on, as its main button would.
+        let id = if key == VK_RETURN.0 && !self.ui.focused() { Some(NEXT) } else { self.ui.key(key, shift) };
+        if let Some(id) = id {
+            self.act(id);
+        }
+    }
+
+    fn news(&mut self) -> Option<String> {
+        self.ui.news()
+    }
+
+    fn still(&mut self) {
+        // Past the welcome screen's look around.
+        self.age = 100.0;
     }
 
     fn close(&mut self) {
@@ -505,5 +567,6 @@ impl Scene for Setup {
         self.viewfinder(c, p);
         self.footer(c, p);
         self.ui.close(c, p, CLOSE, WIDTH - 30.0, 30.0);
+        self.ui.ring(c, p);
     }
 }

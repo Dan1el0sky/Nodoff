@@ -21,7 +21,7 @@ const DT: f32 = 1.0 / 120.0;
 
 fn state(mode: u32, camera: bool, since: f32, lasts: f32) -> State {
     let since = (since * 1000.0) as u64 + 100_000;
-    State { mode, camera: camera.into(), since, until: since + (lasts * 1000.0) as u64, settings: DEFAULTS, autostart: 1, screen_kept_on: 0, hint: 0, on_battery: 0, gaming: 0, camera_at: 0, update: 0, update_build: 0, updating: 0, check: 0, checked_at: 0 }
+    State { mode, camera: camera.into(), since, until: since + (lasts * 1000.0) as u64, settings: DEFAULTS, autostart: 1, screen_kept_on: 0, hint: 0, on_battery: 0, gaming: 0, camera_at: 0, update: 0, update_build: 0, updating: 0, check: 0, asked: 0, why: 0, checked_at: 0 }
 }
 
 pub fn run(folder: &str) -> windows::core::Result<()> {
@@ -81,9 +81,9 @@ pub fn run(folder: &str) -> windows::core::Result<()> {
         let calm = state(WATCHING, false, 0.0, 30.0);
         let run = |panel: &mut Panel, frames: u32| (0..frames).for_each(|_| panel.advance(DT, calm, 100_000, false));
         run(&mut panel, 120);
-        // The "back" arrow on "Popup appears".
-        panel.press(194.0, 202.0);
-        panel.release(194.0, 202.0);
+        // The "forward" arrow on "If you walk away".
+        panel.press(310.0, 224.0);
+        panel.release(310.0, 224.0);
         for (n, frames) in [10u32, 50].into_iter().enumerate() {
             run(&mut panel, frames);
             let (k, x, y) = panel.transform(scale);
@@ -113,9 +113,11 @@ pub fn run(folder: &str) -> windows::core::Result<()> {
         Pick { infrared: false, name: "Built-in webcam".into() },
     ];
     let mut scenes: Vec<(String, Box<dyn Scene>)> = vec![("settings-general".into(), Box::new(Settings::with(cameras.clone())))];
-    let mut battery = Settings::with(cameras.clone());
-    battery.show_battery();
-    scenes.push(("settings-battery".into(), Box::new(battery)));
+    for (tab, name) in [(1, "popup"), (2, "battery"), (3, "more")] {
+        let mut settings = Settings::with(cameras.clone());
+        settings.show_tab(tab);
+        scenes.push((format!("settings-{name}"), Box::new(settings)));
+    }
     for step in 0..4 {
         let mut scene = Setup::with(cameras.clone(), Some(Arc::new(stand_in())));
         scene.go_to(step);
@@ -143,7 +145,7 @@ pub fn run(folder: &str) -> windows::core::Result<()> {
     }
 
     let script = [
-        (0.0, state(LOOKING, true, 0.0, 0.0)),
+        (0.0, State { asked: 1, ..state(LOOKING, true, 0.0, 0.0) }),
         (1.5, state(WARNING, true, 1.5, 10.0)),
         (4.0, State { hint: HINT_CLOSER, ..state(WARNING, true, 1.5, 10.0) }),
         (6.0, State { hint: HINT_MOVE_IN, ..state(WARNING, true, 1.5, 10.0) }),
@@ -164,6 +166,25 @@ pub fn run(folder: &str) -> windows::core::Result<()> {
         canvas.end();
         write(format!("island-{n:02}"), &canvas);
     }
+    // Larger, for the two pictures in the README.
+    let mut panel = Panel::new();
+    let mut canvas = Canvas::new(((WIDTH + 2.0 * MARGIN) * 2.6) as i32, ((HEIGHT + 2.0 * MARGIN) * 2.6) as i32)?;
+    (0..240).for_each(|_| panel.advance(DT, state(WATCHING, false, 0.0, 30.0), 100_000, false));
+    let (k, x, y) = panel.transform(2.6);
+    canvas.begin(k, x, y, true);
+    panel.draw(&mut canvas, &DARK, false, ALL);
+    canvas.end();
+    write("docs-panel".into(), &canvas);
+
+    let mut island = Island::new();
+    let mut canvas = Canvas::new((island::WIDTH * 3.2) as i32, (island::HEIGHT * 3.2) as i32)?;
+    for i in 0..180 {
+        island.advance(DT, state(WARNING, false, 0.0, 10.0), 100_000 + i * 8);
+    }
+    canvas.begin(3.2, 0.0, 0.0, true);
+    island.draw(&mut canvas);
+    canvas.end();
+    write("docs-warning".into(), &canvas);
     Ok(())
 }
 

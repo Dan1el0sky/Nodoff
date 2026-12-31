@@ -60,11 +60,16 @@ const LIGHT: Colors = Colors {
     amber: COLORREF(0x000A_69A8),
 };
 
-fn colors() -> &'static Colors {
+fn colors() -> Colors {
+    if shared::high_contrast() {
+        let system = |index| COLORREF(unsafe { GetSysColor(index) });
+        let text = system(COLOR_WINDOWTEXT);
+        return Colors { back: system(COLOR_WINDOW), text, sub: text, mute: text, good: text, amber: system(COLOR_HOTLIGHT) };
+    }
     if shared::light_theme(w!("AppsUseLightTheme")) {
-        &LIGHT
+        LIGHT
     } else {
-        &DARK
+        DARK
     }
 }
 
@@ -217,7 +222,10 @@ fn main() -> Result<()> {
         let _ = GetMonitorInfoW(monitor, &mut info);
         let (mut dpi, mut unused) = (96u32, 96u32);
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
-        let px = |v: i32| (v as f32 * dpi as f32 / 96.0) as i32;
+        // Larger with Windows' text size, as far as the screen allows.
+        let across = (info.rcWork.bottom - info.rcWork.top) as f32 / (PICTURE.1 + BELOW + 60) as f32;
+        let scale = (dpi as f32 / 96.0 * shared::text_scale()).min(across);
+        let px = |v: i32| (v as f32 * scale) as i32;
         let mut frame = RECT { left: 0, top: 0, right: px(PICTURE.0), bottom: px(PICTURE.1 + BELOW) };
         AdjustWindowRectExForDpi(&mut frame, style, false, WINDOW_EX_STYLE(0), dpi)?;
         let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);

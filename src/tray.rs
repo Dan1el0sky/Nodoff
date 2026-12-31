@@ -31,6 +31,8 @@ const HOUSEKEEPING: usize = 2;
 const WTS_SESSION_LOCK: u32 = 7;
 const WTS_SESSION_UNLOCK: u32 = 8;
 const FRAMES: u32 = 7;
+/// Menu items for a pause: this plus the place in PAUSES.
+const MENU_PAUSE: usize = 100;
 
 /// What the icon looks like, in a 16-unit square.
 #[derive(Clone, Copy)]
@@ -47,9 +49,19 @@ struct Look {
 impl Look {
     fn now() -> Look {
         let state = app().state();
-        let ink = if light_theme(w!("SystemUsesLightTheme")) { [25.0, 25.0, 27.0] } else { [245.0, 245.0, 246.0] };
-        let red = [255.0, 90.0, 95.0];
-        let amber = [232.0, 176.0, 75.0];
+        // Darker colours on a light taskbar, where the pale ones hardly show.
+        let light = light_theme(w!("SystemUsesLightTheme"));
+        let mut ink = if light { [25.0, 25.0, 27.0] } else { [245.0, 245.0, 246.0] };
+        let mut red = if light { [217.0, 54.0, 62.0] } else { [255.0, 90.0, 95.0] };
+        let mut amber = if light { [168.0, 105.0, 10.0] } else { [232.0, 176.0, 75.0] };
+        // High contrast has its own colours for everything, the taskbar included.
+        if high_contrast() {
+            let system = |index| {
+                let color = unsafe { GetSysColor(index) };
+                [(color & 0xff) as f32, (color >> 8 & 0xff) as f32, (color >> 16 & 0xff) as f32]
+            };
+            (ink, red, amber) = (system(COLOR_WINDOWTEXT), system(COLOR_HIGHLIGHT), system(COLOR_HOTLIGHT));
+        }
         let mut look = Look { half: 6.2, dot: 2.0, pause: 0.0, check: 0.0, alpha: 1.0, frame: ink, centre: ink };
         match state.mode {
             LOOKING | CLOSER => (look.half, look.dot) = (5.3, 2.3),
@@ -168,25 +180,53 @@ struct Tray {
     taskbar_created: u32,
     panel: Option<Child>,
     panel_closed: u64,
+    /// The tooltip as last given to Windows.
+    told: String,
     /// The mouse went down while the panel was up, so this click is for closing it.
     closing_click: bool,
 }
 
 thread_local!(static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) });
 
-fn tip() -> &'static str {
-    match app().state().mode {
-        LOOKING | CLOSER => "Nodoff: camera on",
-        FOUND => "Nodoff: there you are",
-        NOBODY => "Nodoff: nobody seen",
-        WARNING => ["Nodoff: about to sleep", "Nodoff: about to hibernate", "Nodoff: about to lock", "Nodoff: about to turn the screen off"]
-            [(app().state().get(ACTION) as usize).min(3)],
-        PAUSED if app().state().gaming != 0 => "Nodoff: paused while you play",
-        PAUSED if app().state().lid_paused() => "Nodoff: paused, lid closed and no external camera",
-        PAUSED => "Nodoff: paused",
-        UNAVAILABLE => "Nodoff: camera unavailable",
-        _ => "Nodoff: watching",
+fn tip() -> String {
+    let state = app().state();
+    let words = match state.mode {
+        LOOKING | CLOSER => "camera on",
+        FOUND => "there you are",
+        NOBODY => "nobody seen",
+        WARNING => ["about to sleep", "about to hibernate", "about to lock", "about to turn the screen off"][(state.get(ACTION) as usize).min(3)],
+        PAUSED if state.gaming != 0 => "paused while you play",
+        PAUSED if state.lid_paused() => "paused, lid closed and no external camera",
+        PAUSED => match state.until.saturating_sub(now_ms()) {
+            left if left > ENDLESS_MS => "paused until you resume",
+            left => return format!("Nodoff: paused, {} left", countdown_text(left)),
+        },
+        UNAVAILABLE => return format!("Nodoff: {}", unavailable_words(state.why).0.to_lowercase()),
+        _ => "ready, camera off",
+    };
+    format!("Nodoff: {words}")
+}
+
+/// Brings the tooltip up to date without redrawing the icon: a pause counts down in it.
+fn retell(window: HWND, tray: &mut Tray) {
+    let now = tip();
+    if now == tray.told {
+        return;
     }
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: 1,
+        uFlags: NIF_TIP | NIF_SHOWTIP,
+        ..Default::default()
+    };
+    for (to, from) in data.szTip.iter_mut().zip(now.encode_utf16()) {
+        *to = from;
+    }
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+    tray.told = now;
 }
 
 fn notify(window: HWND, message: NOTIFY_ICON_MESSAGE, look: &Look) {
@@ -222,7 +262,8 @@ pub fn announce(window: HWND) {
     }
 }
 
-/// A Windows notification about the newer release. Clicking it opens the panel.
+/// A Windows notification about the newer release. Clicking it opens the panel, where the update
+/// button is.
 fn balloon(window: HWND) {
     let version = app().state().update;
     if version == 0 {
@@ -242,7 +283,7 @@ fn balloon(window: HWND) {
     for (to, from) in data.szInfoTitle.iter_mut().zip(title.encode_utf16()) {
         *to = from;
     }
-    for (to, from) in data.szInfo.iter_mut().zip("Click here to update.".encode_utf16()) {
+    for (to, from) in data.szInfo.iter_mut().zip("Click to open Nodoff and update.".encode_utf16()) {
         *to = from;
     }
     unsafe {
@@ -273,6 +314,11 @@ fn toggle_panel(tray: &mut Tray) {
         tray.panel = None;
         return;
     }
+    open_panel(tray);
+}
+
+/// Opens a panel. One already there loses the focus to it, and so goes.
+fn open_panel(tray: &mut Tray) {
     tray.panel = Command::new(beside_exe("nodoff-panel.exe")).spawn().ok();
     if let Some(child) = &tray.panel {
         unsafe {
@@ -297,18 +343,33 @@ fn menu(window: HWND) {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         }
         let _ = AppendMenuW(menu, MF_STRING, CMD_CHECK, w!("Check now"));
-        let pause = if app().is_paused() { w!("Resume") } else { w!("Pause for 1 hour") };
-        let _ = AppendMenuW(menu, MF_STRING, CMD_PAUSE, pause);
+        if app().is_paused() {
+            let _ = AppendMenuW(menu, MF_STRING, CMD_PAUSE, w!("Resume"));
+        } else if let Ok(pauses) = CreatePopupMenu() {
+            for (i, (_, _, label)) in PAUSES.iter().enumerate() {
+                let _ = AppendMenuW(pauses, MF_STRING, MENU_PAUSE + i, &HSTRING::from(*label));
+            }
+            // Destroyed along with the menu it hangs from.
+            let _ = AppendMenuW(menu, MF_POPUP, pauses.0 as usize, w!("Pause"));
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN, w!("Settings"));
-        let _ = AppendMenuW(menu, MF_STRING, CMD_TEST, w!("Camera test"));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_TEST, w!("Test the camera"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit"));
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         let _ = SetForegroundWindow(window);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, None, window, None);
         let _ = DestroyMenu(menu);
-        if chosen.0 > 0 {
-            app().command(chosen.0 as usize, 0);
+        match chosen.0 as usize {
+            0 => {}
+            item if item >= MENU_PAUSE => {
+                if let Some(&(minutes, ..)) = PAUSES.get(item - MENU_PAUSE) {
+                    app().command(CMD_PAUSE, minutes);
+                }
+            }
+            item => app().command(item, 0),
         }
     }
 }
@@ -322,12 +383,8 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             } else if event == NIN_SELECT || event == NIN_SELECT | NINF_KEY {
                 TRAY.with_borrow_mut(|t| t.as_mut().map(toggle_panel));
             } else if event == NIN_BALLOONUSERCLICK {
-                TRAY.with_borrow_mut(|t| {
-                    if let Some(tray) = t {
-                        tray.closing_click = false;
-                        toggle_panel(tray);
-                    }
-                });
+                // Never closes one: what was clicked asked for the panel.
+                TRAY.with_borrow_mut(|t| t.as_mut().map(open_panel));
             } else if event == WM_CONTEXTMENU {
                 menu(window);
             }
@@ -406,6 +463,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                     tray.panel = None;
                     tray.panel_closed = now_ms();
                 }
+                retell(window, tray);
             });
             if app().quit.load(SeqCst) {
                 unsafe {
@@ -461,6 +519,7 @@ pub fn run(ready: impl FnOnce()) {
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             panel: None,
             panel_closed: 0,
+            told: tip(),
             closing_click: false,
         }));
         notify(window, NIM_ADD, &look);
