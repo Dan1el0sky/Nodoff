@@ -266,7 +266,7 @@ The tests open real windows and a tray icon for some minutes. Do not click them.
 1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`. Small improvements and bug fixes go up by 0.0.1, bigger features by 0.1.0, a very large update by 1.0.0.
 2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you. A pull request fails without the file.
 3. Run both kinds of test and open a pull request. Try its development build.
-4. Merge, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`. Merge from the PC (`git merge --no-ff`, then push): the button on GitHub puts the profile name on the merge commit.
+4. Merge, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
 
 A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and push, or run it again from the Actions tab.
 
@@ -289,4 +289,4 @@ The installer is not code-signed, so SmartScreen warns.
 - A partly covered camera can still read as "nobody".
 - A camera facing a completely plain wall reads as covered, so the PC stays awake.
 - `DETAIL_NEEDED = 5` was set with one laptop's infrared camera. A covered ordinary webcam has not been tried.
-- Untested: plug-in webcam, virtual cameras, PCs without Modern Standby, lock, hibernate and screen off, Windows 10, and a whole self-update from a real release.
+- Untested: plug-in webcam, virtual cameras, PCs without Modern Standby, lock, hibernate and screen off, and Windows 10. A development build updating itself from the real GitHub has not been seen yet.
