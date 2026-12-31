@@ -1,5 +1,6 @@
-# Seconds each end-to-end test takes on GitHub. build.yml shares the tests out by these, so that
-# the 8 machines finish together. A test that is not listed still runs, counted as 15 s.
+# Seconds each end-to-end test takes on GitHub, so that build.yml can share the tests out and the 8
+# machines finish together. Only the fallback: GitHub keeps newer times on the branch test-times. A
+# test listed in neither still runs, counted as 15 s. No need to edit this.
 43 locks_when_chosen_and_stops_checking_until_unlocked
 33 the_check_button_answers
 26 a_stuck_camera_helper_is_given_up_on

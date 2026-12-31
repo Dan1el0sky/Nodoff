@@ -1,0 +1,27 @@
+# Keeps how long each end-to-end test took in a run, on the branch test-times, for build.yml to share
+# the tests out by next time. Used by pull-request.yml and release.yml. Apart from the rest, so that
+# nothing that runs the tests may write to the repository.
+name: Save test times
+
+on:
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  save:
+    name: save test times
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-times-*
+          path: measured
+          merge-multiple: true
+
+      - name: Put them on the test-times branch
+        run: bash tests/save-times.sh measured
