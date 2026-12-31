@@ -342,8 +342,8 @@ impl Settings {
 
         let video = TOP + 2.0 * ROW;
         c.fill(24.0, video + 6.0, WIDTH - 48.0, 1.0, 0.0, p.line);
-        c.text("While a video plays", Font::SmallBold, 24.0, video + 22.0, p.sub);
-        let top = video + 30.0;
+        c.text("While a video plays", Font::SmallBold, 24.0, video + 26.0, p.sub);
+        let top = video + 36.0;
         self.setting_row(c, p, top, VIDEO, "Check when idle for", true);
         self.setting_row(c, p, top + ROW, VIDEO_SHOW, "Show the popup", true);
         self.setting_row(c, p, top + 2.0 * ROW, VIDEO_DIM, "Dim the screen", true);

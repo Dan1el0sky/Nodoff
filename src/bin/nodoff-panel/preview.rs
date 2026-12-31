@@ -51,7 +51,7 @@ pub fn run(folder: &str) -> windows::core::Result<()> {
                 let current = script.iter().rev().find(|s| s.0 <= time).unwrap().1;
                 panel.advance(DT, current, (time * 1000.0) as u64 + 100_000, false);
                 if time > 2.3 && time < 2.4 {
-                    panel.hover(Some((310.0, 122.0)));
+                    panel.hover(Some((310.0, 146.0)));
                 }
                 time += DT;
                 let parts = panel.changed();

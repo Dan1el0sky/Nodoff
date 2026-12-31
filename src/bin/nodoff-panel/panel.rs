@@ -13,7 +13,7 @@ use crate::shared::*;
 use crate::ui::step_mark;
 
 pub const WIDTH: f32 = 340.0;
-pub const HEIGHT: f32 = 352.0;
+pub const HEIGHT: f32 = 354.0;
 /// Transparent room around the panel for its shadow.
 pub const MARGIN: f32 = 24.0;
 
@@ -21,7 +21,9 @@ const ROW_COUNT: usize = 3;
 /// The setting on each row, and its name.
 const ORDER: [usize; ROW_COUNT] = [EVERY, WARN, ACTION];
 const LABELS: [&str; ROW_COUNT] = ["Check when idle for", "Warning countdown", "If you walk away"];
-const ROWS: f32 = 124.0;
+const ROWS: f32 = 126.0;
+/// The middle of the heading over the rows: clear of the line above and of the first row.
+const HEADING: f32 = 116.0;
 const ROW: f32 = 40.0;
 /// The line under the rows, the middle of what is said below it, and the line under that.
 const RULE: f32 = ROWS + ROW_COUNT as f32 * ROW + 8.0;
@@ -787,10 +789,10 @@ impl Panel {
         // Which values these rows change.
         let battery = self.state.slot(EVERY) != EVERY;
         let (heading, color) = if battery { ("Settings on battery", p.amber) } else { ("Quick settings", p.sub) };
-        c.text(heading, Font::SmallBold, 20.0, 110.0, color);
+        c.text(heading, Font::SmallBold, 20.0, HEADING, color);
 
         if self.row_on.v > 0.01 {
-            c.fill(8.0, self.row_y.v, WIDTH - 16.0, ROW, 8.0, p.raise.alpha(0.65 * self.row_on.v));
+            c.fill(8.0, self.row_y.v + 2.0, WIDTH - 16.0, ROW - 4.0, 8.0, p.raise.alpha(0.65 * self.row_on.v));
         }
 
         for (row, &i) in ORDER.iter().enumerate() {
