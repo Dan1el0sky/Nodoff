@@ -284,7 +284,9 @@ The tests open real windows and a tray icon for some minutes. Do not click them.
 
 **`main` is protected on GitHub:** no force pushes or deletion, and the check `build / build` (all tests, the installer and its test) must have passed before anything reaches it, for the owner too. So changes go through a pull request: a direct push of an unchecked commit is refused. The check is known by the jobs' names, `build` in `pull-request.yml` and `build` in `build.yml`; rename either and the protection must be changed to match, or no pull request can be merged. The `build` job in `build.yml` only collects the results of the others: it must keep `if: always()`, because a skipped check counts as passed.
 
-**Machines:** `build.yml` runs on 10 at once: 8 share the end-to-end tests, evened out by the seconds in `tests/e2e-times.txt` (a new test needs no change; renew the file from a run's log when the machines drift apart), one runs the unit tests and one builds and tests the installer. The owner set 10 as the most.
+**Machines:** `build.yml` runs on 10 at once: 8 share the end-to-end tests, evened out by the seconds in `tests/e2e-times.txt` (a new test runs without any change, counted as 15 s until it is timed), one runs the unit tests and one builds and tests the installer. The owner set 10 as the most.
+
+**Keep the test times up to date.** After adding a test, or changing how long one takes, wait for the pull request's run to finish, then put the measured seconds in `tests/e2e-times.txt` and push it. Each machine runs its tests one at a time, so a test's time is the gap between its result line and the line before it in that job's log (`gh run view --job <id> --log`). Keep the longest first, as whole seconds.
 
 A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and merge the fix, or run it again from the Actions tab.
 
