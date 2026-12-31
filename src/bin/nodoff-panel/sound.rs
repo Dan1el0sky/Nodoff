@@ -12,10 +12,10 @@ use windows::core::PCWSTR;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 const RATE: u32 = 22_050;
-/// 1.17 s: the last note starts at 0.32 s and lasts 0.85 s.
-const SAMPLES: u32 = 25_798;
+/// 2.02 s: the last note starts at 0.32 s and lasts 1.7 s.
+const SAMPLES: u32 = 44_541;
 /// G, E and C: when each starts, its pitch, how long it lasts and how fast it dies away.
-const NOTES: [(f32, f32, f32, f32); 3] = [(0.0, 783.99, 0.7, 0.22), (0.16, 659.25, 0.7, 0.22), (0.32, 523.25, 0.85, 0.3)];
+const NOTES: [(f32, f32, f32, f32); 3] = [(0.0, 783.99, 0.9, 0.22), (0.16, 659.25, 0.9, 0.22), (0.32, 523.25, 1.7, 0.42)];
 /// What gives a note its wooden sound: multiples of the pitch, how loud, and how long of the decay.
 const PARTIALS: [(f32, f32, f32); 3] = [(1.0, 1.0, 1.0), (3.9, 0.22, 0.18), (9.2, 0.05, 0.08)];
 /// Easy to hear, with room to spare: the loudest peak is a little over half of full.
@@ -29,9 +29,9 @@ fn sample(t: f32) -> f32 {
         if !(0.0..length).contains(&t) {
             continue;
         }
-        // Eased in and out, so that it does not click.
+        // Eased in so that it does not click, and faded over its last 40% so that it is not cut off.
         let edges = ((t / 0.006).min(1.0) * std::f32::consts::FRAC_PI_2).sin().powi(2)
-            * ((length - t) / 0.03).min(1.0);
+            * (((length - t) / (0.4 * length)).min(1.0) * std::f32::consts::FRAC_PI_2).sin().powi(2);
         for (multiple, level, lasting) in PARTIALS {
             sum += (t * pitch * multiple * std::f32::consts::TAU).sin() * level * (-t / (decay * lasting)).exp() * edges;
         }
