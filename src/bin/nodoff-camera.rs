@@ -11,6 +11,7 @@
 //!        nodoff-camera --probe    exit code 10 if a camera is plugged in from outside, 11 if not
 //! With --external only such webcams are used, for while the lid covers the built-in cameras.
 //! While watching it prints "SAW far", "SAW partial" or "SAW nothing" as what it sees changes.
+//! A live view may watch for as long as SHOWN, and ends as soon as nobody reads it.
 //! Frames live in memory only; nothing writes an image anywhere. The output is numbers,
 //! except with --show, which also pipes each analysed frame to the camera test's memory and
 //! keeps watching after a face.
@@ -44,6 +45,9 @@ const NOBODY: i32 = 11;
 const DARK: i32 = 12;
 const FAILED: i32 = 2;
 const WATCHDOG: Duration = Duration::from_secs(20);
+/// The longest a live view runs before it is started afresh. Starting the camera again shows as a
+/// pause in the picture, so this is long.
+const SHOWN: u64 = 600_000;
 /// How much of a face's width has to be in the picture.
 const ENOUGH: f32 = 0.5;
 /// A face box is usually about this wide for its height.
@@ -122,14 +126,16 @@ fn main() {
             other => numbers.extend(other.parse::<u64>().ok()),
         }
     }
-    let watch = Duration::from_millis(numbers.first().copied().unwrap_or(1500).min(10_000));
+    let show = std::env::args().any(|a| a == "--show");
+    let watch = Duration::from_millis(numbers.first().copied().unwrap_or(1500).min(if show { SHOWN } else { 10_000 }));
     let gap = Duration::from_millis(numbers.get(1).copied().unwrap_or(0));
     let smallest = numbers.get(2).copied().unwrap_or(80) as f32;
     let needed = numbers.get(3).copied().unwrap_or(DETAIL);
 
     // Never leave the camera on if a call hangs: ending the process releases it.
-    std::thread::spawn(|| {
-        sleep(WATCHDOG);
+    let longest = if show { watch + WATCHDOG } else { WATCHDOG };
+    std::thread::spawn(move || {
+        sleep(longest);
         exit(FAILED);
     });
 
@@ -574,9 +580,13 @@ fn send(pixels: &[u8], width: usize, found: Option<(BitmapBounds, f32, u8)>, dar
         .collect();
     let (x, y, w, h, inside, kind) = found.map_or((0, 0, 0, 0, 0.0, PARTIAL), |(b, inside, kind)| (b.X / 2, b.Y / 2, b.Width / 2, b.Height / 2, inside, kind));
     let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "IMG {} {} {x} {y} {w} {h} {:.0} {kind} {} {}", width / 2, height / 2, inside * 100.0, u8::from(dark), u8::from(infrared));
-    let _ = out.write_all(&small);
-    let _ = out.flush();
+    let sent = writeln!(out, "IMG {} {} {x} {y} {w} {h} {:.0} {kind} {} {}", width / 2, height / 2, inside * 100.0, u8::from(dark), u8::from(infrared))
+        .and_then(|()| out.write_all(&small))
+        .and_then(|()| out.flush());
+    // Whoever was watching has gone, so the camera goes off at once.
+    if sent.is_err() {
+        exit(FAILED);
+    }
 }
 
 #[cfg(test)]
