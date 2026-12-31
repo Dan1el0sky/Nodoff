@@ -1,6 +1,6 @@
 [package]
 name = "nodoff"
-version = "1.3.0"
+version = "1.3.1"
 edition = "2021"
 description = "Puts your PC to sleep when you are not in front of it."
 license = "GPL-3.0-only"
@@ -52,6 +52,19 @@ winresource = "0.1"
 [features]
 # Draws the windows into files for checking; not part of the app.
 preview = []
+# The test build: a fake camera, a fake PC and fake screens, under names of its own. Never released.
+harness = []
+
+# The fake camera of the end-to-end tests. Copied under another name, it is also the fake installer.
+[[bin]]
+name = "fake-camera"
+path = "tests/fakes/camera.rs"
+required-features = ["harness"]
+test = false
+
+[[test]]
+name = "e2e"
+required-features = ["harness"]
 
 [profile.release]
 opt-level = "s"

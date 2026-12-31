@@ -371,6 +371,7 @@ impl Panel {
             | u64::from(self.state.lid_paused()) << 32
             | u64::from(self.state.update) << 33
             | u64::from(self.state.updating) << 60
+            ^ u64::from(self.state.update_build).rotate_left(40)
     }
 
     fn at(&self, x: f32, y: f32) -> Option<usize> {
@@ -632,7 +633,7 @@ impl Panel {
         let label = match self.state.updating {
             UPDATE_DOWNLOADING => "Downloading the update...".into(),
             UPDATE_FAILED => "Update failed. Try again".into(),
-            _ => format!("Update to {}", version_text(self.state.update)),
+            _ => format!("Update to {}", offer_text(self.state.update, self.state.update_build)),
         };
         c.zoom(button.press.v, x + w / 2.0, y + h / 2.0);
         c.fill(x, y, w, h, h / 2.0, p.raise.alpha(0.6 + 0.4 * hover));

@@ -1,0 +1,143 @@
+# Tests everything and builds the installer. Used by pull-request.yml and release.yml.
+# The work is spread over 10 machines at once: 8 for the end-to-end tests, one for the unit tests and
+# one for the installer.
+name: Build and test
+
+on:
+  workflow_call:
+    inputs:
+      development:
+        description: Build a development build, which also updates from pull requests
+        type: boolean
+        default: false
+    outputs:
+      installer:
+        description: The installer's file name, which is also the artifact's name
+        value: ${{ jobs.installer.outputs.installer }}
+
+permissions:
+  contents: read
+
+# The Windows machines come with Rust, the Windows SDK and Inno Setup 6.
+jobs:
+  unit:
+    name: unit tests
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Unit tests
+        run: cargo test --bins
+
+  end-to-end:
+    name: end-to-end ${{ matrix.machine }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      # One failure does not stop the others, so a run shows everything that is wrong.
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # With a fake person, PC, monitors and GitHub. The longest test goes first, each to the machine
+      # with the least to do so far, by the times in tests/e2e-times.txt. A new test is picked up by
+      # itself.
+      - name: This machine's share of the end-to-end tests
+        shell: bash
+        env:
+          MACHINE: ${{ matrix.machine }}
+          MACHINES: ${{ strategy.job-total }}
+        run: |
+          set -o pipefail
+          all=$(cargo test --features harness --test e2e -- --list --format terse | tr -d '\r' | sed -n 's/: test$//p')
+          mine=$(awk 'NR == FNR { seconds[$2] = $1; next } { s = ($1 in seconds) ? seconds[$1] : 15; print s, $1 }' \
+              <(tr -d '\r' < tests/e2e-times.txt) <(echo "$all") |
+            LC_ALL=C sort -k1,1nr -k2,2 |
+            awk -v n="$MACHINES" -v m="$MACHINE" '{
+              to = 1
+              for (i = 2; i <= n; i++) if (load[i] + 0 < load[to] + 0) to = i
+              load[to] += $1
+              if (to == m) print $2
+            }')
+          # With no names, every test would run.
+          test -n "$mine" || { echo "::error::no tests for this machine"; exit 1; }
+          echo "$(echo "$mine" | wc -l) of $(echo "$all" | wc -l) tests"
+          cargo test --features harness --test e2e -- --test-threads=1 --exact $mine
+
+      - name: Keep the logs of a failed test
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-logs-${{ matrix.machine }}
+          path: |
+            target/tmp/pc-*/Nodoff/*.log
+            target/tmp/pc-*/Nodoff/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      installer: ${{ steps.installer.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check that this version has release notes
+        shell: bash
+        run: |
+          number=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Cargo.toml | head -n 1)
+          test -n "$number" || { echo "::error::no version found in Cargo.toml"; exit 1; }
+          test -f "release-notes/$number.md" || { echo "::error::release-notes/$number.md is missing"; exit 1; }
+
+      - name: Build the programs and the installer
+        shell: powershell
+        env:
+          NODOFF_PR: ${{ inputs.development && github.event.pull_request.number || '' }}
+          NODOFF_BUILD: ${{ inputs.development && github.run_number || '' }}
+        run: ./build.ps1
+
+      - name: Install, use, update and uninstall it
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/installer.ps1
+
+      - name: Name the installer
+        id: installer
+        shell: bash
+        run: |
+          # build.ps1 only warns when Inno Setup is missing.
+          files=(release/Nodoff*Setup-*.exe)
+          test -f "${files[0]}" || { echo "::error::no installer was built"; exit 1; }
+          echo "name=$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: release/${{ steps.installer.outputs.name }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+  # The one check that main requires, as "build / build". It has to run and fail when a part fails:
+  # a skipped check would count as passed.
+  build:
+    needs: [unit, end-to-end, installer]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do test "$result" = success || exit 1; done

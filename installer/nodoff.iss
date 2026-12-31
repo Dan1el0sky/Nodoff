@@ -6,6 +6,9 @@
 #ifndef Version
   #define Version "0.0.0"
 #endif
+#ifndef Name
+  #define Name "Nodoff-Setup-" + Version
+#endif
 
 [Setup]
 AppId={{9E0B6B4A-3C7D-4E51-9C1F-6A2D8B7F5E20}
@@ -20,7 +23,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\release
-OutputBaseFilename=Nodoff-Setup-{#Version}
+OutputBaseFilename={#Name}
 SetupIconFile=..\assets\nodoff.ico
 UninstallDisplayIcon={app}\nodoff.exe
 Compression=lzma2

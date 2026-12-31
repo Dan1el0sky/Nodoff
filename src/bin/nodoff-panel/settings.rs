@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The window behind the gear: what to do when nobody is there, separate settings on battery,
-//! which camera, how far away counts, when external displays join in, and starting at sign-in.
+//! which camera, how far away counts, when external displays join in, starting at sign-in, and updates.
 
 use std::sync::mpsc::Receiver;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::canvas::{Canvas, Font, Palette};
 use crate::motion::Spring;
@@ -15,7 +16,7 @@ use crate::window::{Dirty, Scene};
 use crate::{cameras, power};
 
 pub const WIDTH: f32 = 400.0;
-pub const HEIGHT: f32 = 548.0;
+pub const HEIGHT: f32 = 608.0;
 const ROW: f32 = 40.0;
 const TOP: f32 = 110.0;
 
@@ -28,6 +29,7 @@ const TEST: u32 = 6;
 const SETUP: u32 = 7;
 const PLAYING: u32 = 8;
 const UPDATING: u32 = 9;
+const CHECK_UPDATES: u32 = 30;
 /// Arrow pairs: the left one, with the right one after it.
 const ACTION_ROW: u32 = 10;
 const CAMERA_ROW: u32 = 12;
@@ -49,6 +51,53 @@ pub fn action_name(action: u32) -> &'static str {
 
 pub fn distance_name(distance: u32) -> &'static str {
     ["Close", "Normal", "Far"][distance.min(2) as usize]
+}
+
+/// What the update button says, and what pressing it asks for, if anything.
+fn version_label() -> String {
+    match dev_build() {
+        Some((pull_request, build)) => format!("v{VERSION} development, PR {pull_request} build {build}"),
+        None => format!("v{VERSION}"),
+    }
+}
+
+fn update_button(state: &State) -> (String, Option<usize>) {
+    if state.updating == UPDATE_DOWNLOADING {
+        return ("Downloading the update...".into(), None);
+    }
+    if state.update != 0 {
+        let label = match state.updating {
+            UPDATE_FAILED => "Update failed. Try again".into(),
+            _ => format!("Update to {}", offer_text(state.update, state.update_build)),
+        };
+        return (label, Some(CMD_UPDATE));
+    }
+    let (label, command) = match state.check {
+        CHECK_RUNNING => ("Checking...", None),
+        CHECK_CURRENT if dev_build().is_some() => ("You have the latest build", Some(CMD_CHECK_UPDATE)),
+        CHECK_CURRENT => ("You have the latest version", Some(CMD_CHECK_UPDATE)),
+        CHECK_FAILED => ("Could not check. Try again", Some(CMD_CHECK_UPDATE)),
+        _ if dev_build().is_some() => ("Check for development updates", Some(CMD_CHECK_UPDATE)),
+        _ => ("Check for updates now", Some(CMD_CHECK_UPDATE)),
+    };
+    (label.into(), command)
+}
+
+/// How long ago GitHub last answered. Both times are in seconds since 1970.
+fn last_checked(then: u64, now: u64) -> String {
+    let ago = now.saturating_sub(then);
+    let (number, unit) = match ago {
+        _ if then == 0 => return "Not checked yet".into(),
+        0..=59 => return "Last checked just now".into(),
+        60..=3599 => (ago / 60, "minute"),
+        3600..=86_399 => (ago / 3600, "hour"),
+        _ => (ago / 86_400, "day"),
+    };
+    format!("Last checked {number} {unit}{} ago", if number == 1 { "" } else { "s" })
+}
+
+fn seconds_since_1970() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// The settings as the tray program has them, with changes just sent laid over them.
@@ -159,6 +208,8 @@ pub struct Settings {
     closing: bool,
     changed: bool,
     last: Option<State>,
+    /// The "last checked" line, which changes as time passes.
+    checked: String,
 }
 
 impl Settings {
@@ -183,6 +234,7 @@ impl Settings {
             closing: false,
             changed: true,
             last: None,
+            checked: String::new(),
         }
     }
 
@@ -235,6 +287,11 @@ impl Scene for Settings {
             self.last = Some(shown);
             self.changed = true;
         }
+        let checked = last_checked(state.checked_at, seconds_since_1970());
+        if self.checked != checked {
+            self.checked = checked;
+            self.changed = true;
+        }
         self.marker.t = self.tab as f32;
     }
 
@@ -271,6 +328,11 @@ impl Scene for Settings {
             SEPARATE => {
                 let on = self.values.get(BATTERY) == 0;
                 self.values.set(BATTERY, on.into());
+            }
+            CHECK_UPDATES => {
+                if let (_, Some(command)) = update_button(&self.values.state) {
+                    crate::send(command, 0);
+                }
             }
             TEST => crate::open_beside("nodoff-camera-test.exe", &[]),
             SETUP => {
@@ -341,13 +403,21 @@ impl Scene for Settings {
             let middle = self.row(c, p, 5, "Start with Windows");
             self.ui.toggle(c, p, SIGN_IN, WIDTH - 64.0, middle, self.values.signs_in());
 
-            let middle = self.row(c, p, 6, "Check for updates");
+            let middle = self.row(c, p, 6, "Check for updates daily");
             self.ui.toggle(c, p, UPDATING, WIDTH - 64.0, middle, self.values.get(UPDATES) != 0);
 
             let y = TOP + 7.0 * ROW + 10.0;
             c.fill(24.0, y, WIDTH - 48.0, 1.0, 0.0, p.line);
-            self.ui.button(c, p, TEST, [24.0, y + 12.0, WIDTH - 48.0, 34.0], "Test the camera");
-            self.ui.button(c, p, SETUP, [24.0, y + 54.0, WIDTH - 48.0, 34.0], "Run setup again");
+
+            let (label, command) = update_button(&self.values.state);
+            let fade = c.fade;
+            c.fade = if command.is_some() { fade } else { fade * 0.6 };
+            self.ui.button(c, p, CHECK_UPDATES, [24.0, y + 12.0, WIDTH - 48.0, 34.0], &label);
+            c.fade = fade;
+            c.text(&self.checked, Font::Small, (WIDTH - c.measure(&self.checked, Font::Small)) / 2.0, y + 60.0, p.mute);
+
+            self.ui.button(c, p, TEST, [24.0, y + 76.0, WIDTH - 48.0, 34.0], "Test the camera");
+            self.ui.button(c, p, SETUP, [24.0, y + 118.0, WIDTH - 48.0, 34.0], "Run setup again");
         } else {
             let separate = self.values.get(BATTERY) != 0;
             let middle = self.row(c, p, 0, "Use separate settings on battery");
@@ -377,7 +447,31 @@ impl Scene for Settings {
         c.text(note, Font::Small, (WIDTH - c.measure(note, Font::Small)) / 2.0, HEIGHT - 32.0, p.mute);
 
         // In the corner, so anyone can tell which build they have.
-        let version = concat!("v", env!("CARGO_PKG_VERSION"));
-        c.text(version, Font::Small, WIDTH - 14.0 - c.measure(version, Font::Small), HEIGHT - 14.0, p.mute);
+        let version = version_label();
+        c.text(&version, Font::Small, WIDTH - 14.0 - c.measure(&version, Font::Small), HEIGHT - 14.0, p.mute);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_how_long_ago_it_last_checked() {
+        assert_eq!(last_checked(0, 500), "Not checked yet");
+        assert_eq!(last_checked(1000, 1059), "Last checked just now");
+        assert_eq!(last_checked(1000, 1060), "Last checked 1 minute ago");
+        assert_eq!(last_checked(1000, 8200), "Last checked 2 hours ago");
+        assert_eq!(last_checked(1000, 1000 + 3 * 86_400), "Last checked 3 days ago");
+    }
+
+    #[test]
+    fn the_update_button_asks_then_offers() {
+        let state = State::default();
+        assert_eq!(update_button(&state).1, Some(CMD_CHECK_UPDATE));
+        assert_eq!(update_button(&State { check: CHECK_RUNNING, ..state }).1, None);
+        let found = State { update: 1_004_000, ..state };
+        assert_eq!(update_button(&found), ("Update to 1.4.0".into(), Some(CMD_UPDATE)));
+        assert_eq!(update_button(&State { updating: UPDATE_DOWNLOADING, ..found }).1, None);
     }
 }

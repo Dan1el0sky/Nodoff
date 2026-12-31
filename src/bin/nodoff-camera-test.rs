@@ -1,5 +1,7 @@
 // Copyright (C) 2026 Dan1el0sky
 // SPDX-License-Identifier: GPL-3.0-only
+// The test build swaps the calls to Windows for fakes, which leaves their imports unused.
+#![cfg_attr(feature = "harness", allow(unused_imports, dead_code))]
 
 //! Camera test: what the camera sees, a box round the face, and whether a check would count it.
 //! Frames come from nodoff-camera.exe, exactly as in a real check, and live only in memory.

@@ -228,6 +228,8 @@ fn balloon(window: HWND) {
     if version == 0 {
         return;
     }
+    #[cfg(feature = "harness")]
+    fake::signal(&format!("notification {}", offer_text(version, app().state().update_build)));
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
@@ -236,7 +238,7 @@ fn balloon(window: HWND) {
         dwInfoFlags: NIIF_INFO,
         ..Default::default()
     };
-    let title = format!("Nodoff {} is available", version_text(version));
+    let title = format!("Nodoff {} is available", offer_text(version, app().state().update_build));
     for (to, from) in data.szInfoTitle.iter_mut().zip(title.encode_utf16()) {
         *to = from;
     }
@@ -289,7 +291,7 @@ fn menu(window: HWND) {
         let state = app().state();
         if state.update != 0 {
             let downloading = state.updating == UPDATE_DOWNLOADING;
-            let label = if downloading { "Downloading the update...".into() } else { format!("Update to {}", version_text(state.update)) };
+            let label = if downloading { "Downloading the update...".into() } else { format!("Update to {}", offer_text(state.update, state.update_build)) };
             let flags = if downloading { MF_STRING | MF_GRAYED } else { MF_STRING };
             let _ = AppendMenuW(menu, flags, CMD_UPDATE, &HSTRING::from(label));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
@@ -351,6 +353,18 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_FROM_PANEL => {
             app().command(w.0, l.0 as u32);
+            LRESULT(0)
+        }
+        #[cfg(feature = "harness")]
+        fake::WM_FAKE => {
+            let on = l.0 != 0;
+            match w.0 {
+                fake::LID_CLOSED => app().lid(on),
+                fake::SCREEN_ON => app().screen(on),
+                fake::LOCKED => app().lock(on),
+                fake::DEVICES_CHANGED => app().devices_changed(),
+                _ => {}
+            }
             LRESULT(0)
         }
         WM_WTSSESSION_CHANGE => {
@@ -452,10 +466,14 @@ pub fn run(ready: impl FnOnce()) {
         notify(window, NIM_ADD, &look);
         SetTimer(Some(window), HOUSEKEEPING, 200, None);
         ready();
-        let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
-        // Windows answers straight away with how the lid and screen are, then again on changes.
-        let _ = RegisterPowerSettingNotification(HANDLE(window.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
-        let _ = RegisterPowerSettingNotification(HANDLE(window.0), &GUID_LIDSWITCH_STATE_CHANGE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        // The test build hears about the lid, the screen and locking from the test instead.
+        #[cfg(not(feature = "harness"))]
+        {
+            let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+            // Windows answers straight away with how the lid and screen are, then again on changes.
+            let _ = RegisterPowerSettingNotification(HANDLE(window.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+            let _ = RegisterPowerSettingNotification(HANDLE(window.0), &GUID_LIDSWITCH_STATE_CHANGE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {

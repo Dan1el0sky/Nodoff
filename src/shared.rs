@@ -17,10 +17,69 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
-pub const APP_CLASS: PCWSTR = w!("NodoffApp");
-pub const PANEL_CLASS: PCWSTR = w!("NodoffPanel");
-pub const TEST_CLASS: PCWSTR = w!("NodoffCameraTest");
-const MAPPING: PCWSTR = w!("Local\\NodoffState");
+/// The names other programs find Nodoff by. The test build has its own, so that testing never
+/// touches an installed copy.
+#[cfg(not(feature = "harness"))]
+mod names {
+    use windows::core::{w, PCWSTR};
+    pub const APP_CLASS: PCWSTR = w!("NodoffApp");
+    pub const PANEL_CLASS: PCWSTR = w!("NodoffPanel");
+    pub const TEST_CLASS: PCWSTR = w!("NodoffCameraTest");
+    pub const SETTINGS_CLASS: PCWSTR = w!("NodoffSettings");
+    pub const SETUP_CLASS: PCWSTR = w!("NodoffSetup");
+    pub const DIM_CLASS: PCWSTR = w!("NodoffDim");
+    pub const MAPPING: PCWSTR = w!("Local\\NodoffState");
+    pub const ONE_COPY: PCWSTR = w!("Local\\Nodoff");
+}
+#[cfg(feature = "harness")]
+mod names {
+    use windows::core::{w, PCWSTR};
+    pub const APP_CLASS: PCWSTR = w!("NodoffTestApp");
+    pub const PANEL_CLASS: PCWSTR = w!("NodoffTestPanel");
+    pub const TEST_CLASS: PCWSTR = w!("NodoffTestCameraTest");
+    pub const SETTINGS_CLASS: PCWSTR = w!("NodoffTestSettings");
+    pub const SETUP_CLASS: PCWSTR = w!("NodoffTestSetup");
+    pub const DIM_CLASS: PCWSTR = w!("NodoffTestDim");
+    pub const MAPPING: PCWSTR = w!("Local\\NodoffTestState");
+    pub const ONE_COPY: PCWSTR = w!("Local\\NodoffTest");
+}
+pub use names::*;
+
+/// The test build's stand-in for the world outside: what the fake camera sees, how the fake PC
+/// sleeps and which screens it has are read from `world.txt` in the data folder, and what Nodoff
+/// asks of it is written to `signals.log`. None of this is in the released programs.
+#[cfg(feature = "harness")]
+pub mod fake {
+    use std::io::Write;
+
+    /// Posted to the tray window in place of Windows' own notices: wparam is one of the values
+    /// below, lparam 1 or 0.
+    pub const WM_FAKE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 20;
+    pub const LID_CLOSED: usize = 1;
+    pub const SCREEN_ON: usize = 2;
+    pub const LOCKED: usize = 3;
+    pub const DEVICES_CHANGED: usize = 4;
+
+    pub fn get(key: &str) -> Option<String> {
+        let text = std::fs::read_to_string(super::data_dir().join("world.txt")).ok()?;
+        text.lines().find_map(|line| Some(line.strip_prefix(key)?.strip_prefix('=')?.to_string()))
+    }
+
+    pub fn number(key: &str) -> u64 {
+        get(key).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    pub fn yes(key: &str) -> bool {
+        number(key) != 0
+    }
+
+    pub fn signal(line: &str) {
+        let path = super::data_dir().join("signals.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = file.write_all(format!("{line}\n").as_bytes());
+        }
+    }
+}
 
 /// Sent by the panel to the tray program: wparam is a CMD_ value, lparam its argument.
 pub const WM_FROM_PANEL: u32 = WM_APP + 1;
@@ -35,10 +94,47 @@ pub const CMD_SET: usize = 10;
 pub const CMD_OPEN: usize = 6;
 /// Download and install the newer release.
 pub const CMD_UPDATE: usize = 7;
+/// Ask GitHub for a newer release now.
+pub const CMD_CHECK_UPDATE: usize = 8;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// A development build, made for a pull request: its number and the build's. None in a release.
+pub fn dev_build() -> Option<(u32, u32)> {
+    // The test says which kind it is, so one test build covers both.
+    #[cfg(feature = "harness")]
+    if fake::yes("dev_build") {
+        return Some((fake::number("dev_pr") as u32, fake::number("dev_build") as u32));
+    }
+    let number = |text: Option<&str>| text.and_then(|t| t.parse::<u32>().ok()).filter(|&n| n > 0);
+    number(option_env!("NODOFF_BUILD")).map(|build| (number(option_env!("NODOFF_PR")).unwrap_or(0), build))
+}
+
+/// Whether what is on offer is worth moving to from what is running. A release counts when its
+/// number is higher. A development build (`build` above 0) only counts to another development
+/// build, and among equal numbers the later build wins.
+pub fn is_newer(version: u32, build: u32, running: u32, running_build: Option<u32>) -> bool {
+    match running_build {
+        _ if version == 0 => false,
+        None => build == 0 && version > running,
+        Some(at) => version > running || version == running && build > at,
+    }
+}
+
+/// How an update on offer reads.
+pub fn offer_text(version: u32, build: u32) -> String {
+    match build {
+        0 => version_text(version),
+        _ => format!("{} build {build}", version_text(version)),
+    }
+}
 pub const UPDATE_DOWNLOADING: u32 = 1;
 pub const UPDATE_FAILED: u32 = 2;
+/// What the "check for updates now" button has to say. CHECK_NONE: nothing, it can be pressed.
+pub const CHECK_NONE: u32 = 0;
+pub const CHECK_RUNNING: u32 = 1;
+pub const CHECK_CURRENT: u32 = 2;
+pub const CHECK_FAILED: u32 = 3;
 
 /// "1.2.3", with or without a leading v, as one number that compares like a version.
 pub fn version_number(text: &str) -> Option<u32> {
@@ -56,6 +152,28 @@ mod version_tests {
     use super::*;
 
     #[test]
+    fn a_release_is_newer_only_by_its_number() {
+        let (old, new) = (1_003_000, 1_003_001);
+        assert!(is_newer(new, 0, old, None));
+        assert!(!is_newer(old, 0, old, None));
+        // A released copy never moves to a development build.
+        assert!(!is_newer(new, 7, old, None));
+    }
+
+    #[test]
+    fn a_development_build_moves_to_later_builds_and_higher_releases() {
+        let (old, new) = (1_003_000, 1_003_001);
+        assert!(is_newer(new, 0, old, Some(5)));
+        assert!(is_newer(new, 1, old, Some(5)));
+        assert!(is_newer(old, 6, old, Some(5)));
+        // The release of the very number being tried is not news.
+        assert!(!is_newer(old, 0, old, Some(5)));
+        assert!(!is_newer(old, 5, old, Some(5)));
+        assert!(!is_newer(old, 4, new, Some(5)));
+        assert!(!is_newer(0, 0, old, Some(5)));
+    }
+
+    #[test]
     fn versions_compare_as_numbers() {
         assert!(version_number("v1.10.0") > version_number("1.9.9"));
         assert_eq!(version_number("v1.2.3").map(version_text).as_deref(), Some("1.2.3"));
@@ -63,9 +181,6 @@ mod version_tests {
         assert_eq!(version_number("1.2.3-beta"), None);
     }
 }
-
-pub const SETTINGS_CLASS: PCWSTR = w!("NodoffSettings");
-pub const SETUP_CLASS: PCWSTR = w!("NodoffSetup");
 
 /// Where settings and logs live: %LOCALAPPDATA%\Nodoff, made if missing.
 pub fn data_dir() -> PathBuf {
@@ -205,8 +320,14 @@ pub struct State {
     pub camera_at: u32,
     /// A newer release, as version_number gives it, or 0.
     pub update: u32,
+    /// Its build number if it is a development build, or 0.
+    pub update_build: u32,
     /// An UPDATE_ value while installing it, or 0.
     pub updating: u32,
+    /// A CHECK_ value, after the button was pressed.
+    pub check: u32,
+    /// When GitHub last answered, in seconds since 1970, or 0.
+    pub checked_at: u64,
 }
 
 impl State {
@@ -293,6 +414,15 @@ pub fn now_ms() -> u64 {
 
 /// Milliseconds since the last key press, click or mouse move.
 pub fn idle_ms() -> u64 {
+    // The fake person last touched the keyboard when the test says so.
+    #[cfg(feature = "harness")]
+    return now_ms().saturating_sub(fake::number("input_at"));
+    #[cfg(not(feature = "harness"))]
+    real_idle_ms()
+}
+
+#[cfg(not(feature = "harness"))]
+fn real_idle_ms() -> u64 {
     let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     unsafe {
         if !GetLastInputInfo(&mut info).as_bool() {

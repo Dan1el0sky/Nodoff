@@ -1,5 +1,5 @@
-# When a version in Cargo.toml that has no release yet reaches main, builds the installer and
-# publishes that release. See DOCUMENTATION.md, "Releasing".
+# When a version in Cargo.toml that has no release yet reaches main, tests it, builds the normal
+# installer and publishes that release. See DOCUMENTATION.md, "Releasing".
 name: Release
 
 on:
@@ -11,12 +11,14 @@ concurrency:
   group: release-${{ github.ref }}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    # Comes with Rust, the Windows SDK and Inno Setup 6.
-    runs-on: windows-2025
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+      released: ${{ steps.version.outputs.released }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -24,7 +26,6 @@ jobs:
 
       - name: Find the version and whether it is released
         id: version
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -34,24 +35,33 @@ jobs:
           echo "version $number, already released: $released"
           echo "number=$number" >> "$GITHUB_OUTPUT"
           echo "released=$released" >> "$GITHUB_OUTPUT"
-          if [ "$released" = false ] && [ ! -f "release-notes/$number.md" ]; then
-            echo "::error::release-notes/$number.md is missing"
-            exit 1
-          fi
 
-      - name: Build the programs and the installer
-        if: steps.version.outputs.released == 'false'
-        shell: powershell
-        run: ./build.ps1
+  build:
+    needs: check
+    if: needs.check.outputs.released == 'false'
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.installer }}
+          path: release
 
       - name: Write the release notes
-        if: steps.version.outputs.released == 'false'
-        shell: bash
-        env:
-          VERSION: ${{ steps.version.outputs.number }}
         run: |
           installer="release/Nodoff-Setup-$VERSION.exe"
-          # build.ps1 only warns when Inno Setup is missing.
           test -f "$installer" || { echo "::error::no installer was built"; exit 1; }
           hash=$(sha256sum "$installer" | cut -c1-64 | tr a-f A-F)
           cp "release-notes/$VERSION.md" notes.md
@@ -60,11 +70,6 @@ jobs:
 
       # The installer goes up in the same command, so the updater never sees a release without it.
       - name: Publish the release
-        if: steps.version.outputs.released == 'false'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.number }}
         run: |
           gh release create "v$VERSION" "release/Nodoff-Setup-$VERSION.exe" \
             --target "$GITHUB_SHA" --title "Nodoff $VERSION" --notes-file notes.md --latest

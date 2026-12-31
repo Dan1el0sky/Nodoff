@@ -1,0 +1,80 @@
+# A pull request into main is tested and gets a development build to try. The build goes to the one
+# pre-release "dev-builds", where development builds find their updates. See DOCUMENTATION.md,
+# "Releasing".
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.action != 'closed'
+    uses: ./.github/workflows/build.yml
+    with:
+      development: true
+
+  publish:
+    needs: build
+    # Only this repository's own branches: a fork's build is never published.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.pull_request.number }}
+      INSTALLER: ${{ needs.build.outputs.installer }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.installer }}
+
+      - name: Put the build where development builds look
+        run: |
+          # A pre-release is never the "latest release", so released copies do not see it.
+          gh release view dev-builds > /dev/null 2>&1 || gh release create dev-builds --prerelease --latest=false \
+            --title "Development builds" \
+            --notes "Builds of open pull requests, for trying them out. Not releases: for Nodoff itself, take the latest release."
+          gh release upload dev-builds "$INSTALLER" --clobber
+          # The older builds of this pull request go.
+          gh release view dev-builds --json assets --jq '.assets[].name' |
+            { grep -E -- "-pr$NUMBER-b[0-9]+\.exe$" || true; } |
+            while read -r name; do
+              [ "$name" = "$INSTALLER" ] || gh release delete-asset dev-builds "$name" --yes
+            done
+
+      - name: Say on the pull request where it is
+        run: |
+          link="https://github.com/$GH_REPO/releases/download/dev-builds/$INSTALLER"
+          hash=$(sha256sum "$INSTALLER" | cut -c1-64 | tr a-f A-F)
+          printf '**Development build to try:** [%s](%s)\n\nTests passed. It updates to later builds and newer releases.\n\nSHA-256: `%s`\n' \
+            "$INSTALLER" "$link" "$hash" > comment.md
+          gh pr comment "$NUMBER" --edit-last --create-if-none --body-file comment.md
+
+  cleanup:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Take this pull request's builds away
+        run: |
+          gh release view dev-builds > /dev/null 2>&1 || exit 0
+          gh release view dev-builds --json assets --jq '.assets[].name' |
+            { grep -E -- "-pr$NUMBER-b[0-9]+\.exe$" || true; } |
+            while read -r name; do gh release delete-asset dev-builds "$name" --yes; done
