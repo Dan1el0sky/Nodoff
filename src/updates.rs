@@ -14,6 +14,7 @@ use crate::shared::*;
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
 /// Signing in is busy enough; the first look waits.
+#[cfg_attr(feature = "harness", allow(dead_code))]
 const AFTER_START_MS: u64 = 120_000;
 /// A helper still going after this long is given up on.
 const TOO_LONG_MS: u64 = 600_000;
@@ -22,7 +23,19 @@ const ANSWER_MS: u64 = 30_000;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn today() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // The test moves the clock on rather than waiting a day.
+    #[cfg(feature = "harness")]
+    let now = now + fake::number("clock_ahead");
+    now
+}
+
+/// How long after starting the first look comes.
+fn after_start_ms() -> u64 {
+    #[cfg(feature = "harness")]
+    return fake::number("update_after_ms");
+    #[cfg(not(feature = "harness"))]
+    AFTER_START_MS
 }
 
 pub struct Updates {
@@ -41,8 +54,10 @@ pub struct Updates {
     pub offer_anyway: bool,
     /// The newer release, or 0.
     pub version: u32,
+    /// Its build number if it is a development build, or 0.
+    pub build: u32,
     /// The one already announced, so that each is announced once.
-    told: u32,
+    told: (u32, u32),
     /// The installer was started: it should end this program before long.
     handed_over: u64,
 }
@@ -51,8 +66,8 @@ pub struct Updates {
 #[derive(PartialEq, Debug)]
 pub enum News {
     None,
-    /// A release not announced before.
-    Found(u32),
+    /// A release or development build not announced before.
+    Found(u32, u32),
     Failed,
     /// What the button is to show: a CHECK_ value.
     Button(u32),
@@ -67,14 +82,18 @@ impl Updates {
         let told = numbers.next().unwrap_or(0) as u32;
         // Older versions saved only answered checks, so there the first number says the same.
         let checked = numbers.next().unwrap_or(asked);
+        let build = numbers.next().unwrap_or(0) as u32;
+        let told = (told, numbers.next().unwrap_or(0) as u32);
         // After updating, what was newer is what is running.
-        let version = if version > version_number(VERSION).unwrap_or(0) { version } else { 0 };
+        let running = version_number(VERSION).unwrap_or(0);
+        let (version, build) = if is_newer(version, build, running, dev_build().map(|d| d.1)) { (version, build) } else { (0, 0) };
         let (by_hand, answered, offer_anyway) = (false, 0, false);
-        Updates { helper: None, since: 0, born: now_ms(), asked, checked, by_hand, answered, offer_anyway, version, told, handed_over: 0 }
+        Updates { helper: None, since: 0, born: now_ms(), asked, checked, by_hand, answered, offer_anyway, version, build, told, handed_over: 0 }
     }
 
     fn save(&self) {
-        let _ = std::fs::write(data_dir().join("update.txt"), format!("{} {} {} {}\n", self.asked, self.version, self.told, self.checked));
+        let text = format!("{} {} {} {} {} {}\n", self.asked, self.version, self.told.0, self.checked, self.build, self.told.1);
+        let _ = std::fs::write(data_dir().join("update.txt"), text);
     }
 
     fn start(&mut self, install: bool) -> bool {
@@ -134,7 +153,7 @@ impl Updates {
             return News::Button(CHECK_NONE);
         }
         let Some((child, install)) = &mut self.helper else {
-            if may_ask && now - self.born >= AFTER_START_MS && today().abs_diff(self.asked) >= DAY {
+            if may_ask && now - self.born >= after_start_ms() && today().abs_diff(self.asked) >= DAY {
                 self.start(false);
             }
             return News::None;
@@ -170,17 +189,20 @@ impl Updates {
             return self.unanswered(now);
         }
         (self.asked, self.checked) = (today(), today());
-        self.version = version_number(said.trim()).unwrap_or(0);
+        let mut words = said.split_whitespace();
+        self.version = words.next().and_then(version_number).unwrap_or(0);
+        self.build = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
+        let found = (self.version, self.build);
         let news = if std::mem::take(&mut self.by_hand) {
             // The window showing the button says it, so no notification as well.
             self.answered = now;
             News::Button(if self.version == 0 { CHECK_CURRENT } else { CHECK_NONE })
-        } else if self.version != 0 && self.version != self.told {
-            News::Found(self.version)
+        } else if self.version != 0 && found != self.told {
+            News::Found(self.version, self.build)
         } else {
             News::None
         };
-        self.told = self.version;
+        self.told = found;
         self.save();
         news
     }

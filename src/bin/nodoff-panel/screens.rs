@@ -49,6 +49,22 @@ pub fn roles(screens: &[Screen], plugged_in: bool) -> Vec<Role> {
         .collect()
 }
 
+/// The fake PC's displays: `screens=left,flags;left,flags`, each 1920 by 1080, with `m` for the
+/// main one and `l` for the laptop's own. They are placed far off any real screen.
+#[cfg(feature = "harness")]
+pub fn screens() -> Vec<Screen> {
+    let text = crate::shared::fake::get("screens").unwrap_or_else(|| "20000,ml".into());
+    text.split(';')
+        .filter_map(|one| {
+            let (left, flags) = one.split_once(',')?;
+            let left: i32 = left.parse().ok()?;
+            let area = RECT { left, top: 0, right: left + 1920, bottom: 1080 };
+            Some(Screen { area, dpi: 1.0, main: flags.contains('m'), built_in: flags.contains('l') })
+        })
+        .collect()
+}
+
+#[cfg(not(feature = "harness"))]
 pub fn screens() -> Vec<Screen> {
     unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
         unsafe {
@@ -82,6 +98,7 @@ pub fn screens() -> Vec<Screen> {
 }
 
 /// The names Windows draws to (`\\.\DISPLAY1`) that end up on a built-in panel.
+#[cfg(not(feature = "harness"))]
 fn built_in_names() -> Vec<[u16; 32]> {
     let mut names = Vec::new();
     unsafe {

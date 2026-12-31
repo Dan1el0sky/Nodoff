@@ -54,6 +54,13 @@ pub fn distance_name(distance: u32) -> &'static str {
 }
 
 /// What the update button says, and what pressing it asks for, if anything.
+fn version_label() -> String {
+    match dev_build() {
+        Some((pull_request, build)) => format!("v{VERSION} development, PR {pull_request} build {build}"),
+        None => format!("v{VERSION}"),
+    }
+}
+
 fn update_button(state: &State) -> (String, Option<usize>) {
     if state.updating == UPDATE_DOWNLOADING {
         return ("Downloading the update...".into(), None);
@@ -61,14 +68,16 @@ fn update_button(state: &State) -> (String, Option<usize>) {
     if state.update != 0 {
         let label = match state.updating {
             UPDATE_FAILED => "Update failed. Try again".into(),
-            _ => format!("Update to {}", version_text(state.update)),
+            _ => format!("Update to {}", offer_text(state.update, state.update_build)),
         };
         return (label, Some(CMD_UPDATE));
     }
     let (label, command) = match state.check {
         CHECK_RUNNING => ("Checking...", None),
+        CHECK_CURRENT if dev_build().is_some() => ("You have the latest build", Some(CMD_CHECK_UPDATE)),
         CHECK_CURRENT => ("You have the latest version", Some(CMD_CHECK_UPDATE)),
         CHECK_FAILED => ("Could not check. Try again", Some(CMD_CHECK_UPDATE)),
+        _ if dev_build().is_some() => ("Check for development updates", Some(CMD_CHECK_UPDATE)),
         _ => ("Check for updates now", Some(CMD_CHECK_UPDATE)),
     };
     (label.into(), command)
@@ -438,8 +447,8 @@ impl Scene for Settings {
         c.text(note, Font::Small, (WIDTH - c.measure(note, Font::Small)) / 2.0, HEIGHT - 32.0, p.mute);
 
         // In the corner, so anyone can tell which build they have.
-        let version = concat!("v", env!("CARGO_PKG_VERSION"));
-        c.text(version, Font::Small, WIDTH - 14.0 - c.measure(version, Font::Small), HEIGHT - 14.0, p.mute);
+        let version = version_label();
+        c.text(&version, Font::Small, WIDTH - 14.0 - c.measure(&version, Font::Small), HEIGHT - 14.0, p.mute);
     }
 }
 

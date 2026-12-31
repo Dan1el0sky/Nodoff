@@ -110,6 +110,12 @@ impl Island {
         }
     }
 
+    /// What the popup says, while it is meant to be up.
+    #[cfg(feature = "harness")]
+    pub fn showing(&self) -> Option<&str> {
+        self.wanted.then(|| self.title.current())
+    }
+
     pub fn dismiss(&mut self) {
         self.wanted = false;
         self.dim.t = 0.0;

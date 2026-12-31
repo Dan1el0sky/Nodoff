@@ -1,5 +1,7 @@
 // Copyright (C) 2026 Dan1el0sky
 // SPDX-License-Identifier: GPL-3.0-only
+// The test build swaps the calls to Windows for fakes, which leaves their imports unused.
+#![cfg_attr(feature = "harness", allow(unused_imports, dead_code))]
 
 //! Nodoff: the tray icon and the loop that sleeps the PC when nobody is in front of it.
 //! It stays small on purpose: the camera runs in nodoff-camera.exe and every window in
@@ -248,7 +250,7 @@ fn main() {
         return quit_running_copy();
     }
     // Only one copy at a time.
-    let _mutex = unsafe { CreateMutexW(None, false, w!("Local\\Nodoff")) };
+    let _mutex = unsafe { CreateMutexW(None, false, ONE_COPY) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         // Starting it again, from the Start menu say, asks the running copy for its settings.
         return open_settings_of_running_copy();
@@ -287,6 +289,9 @@ fn main() {
         ignore_input: dry_run && std::env::args().any(|a| a == "--ignore-input"),
     });
     log(if dry_run { "started (dry run: never sleeps)" } else { "started" });
+    if let Some((pull_request, build)) = dev_build() {
+        log(&format!("development build {build} of pull request {pull_request}"));
+    }
     let mut watching = None;
     tray::run(|| {
         // The first start walks through the camera and the timing.
@@ -395,7 +400,10 @@ fn watch_over() {
             gaming = false;
         } else if now - asked_games >= 2000 {
             asked_games = now;
+            #[cfg(not(feature = "harness"))]
             let playing = games.playing();
+            #[cfg(feature = "harness")]
+            let playing = (fake::yes("game"), &mut games).0;
             if playing != gaming {
                 log(if playing { "a game is in front: paused" } else { "no game in front any more" });
                 gaming = playing;
@@ -427,7 +435,8 @@ fn watch_over() {
         let state = app.state();
         let check_every = u64::from(state.get(EVERY)) * 1000;
         let every = if kept_on { u64::from(state.get(VIDEO)) * 1000 } else { check_every };
-        let left = check_every.saturating_sub(idle_ms()).max(every.saturating_sub(now - last_check));
+        // `last_check` can be later than `now`: asking about cameras, above, takes a moment.
+        let left = check_every.saturating_sub(idle_ms()).max(every.saturating_sub(now.saturating_sub(last_check)));
         app.publish(|s| {
             s.mode = WATCHING;
             s.camera = 0;
@@ -468,9 +477,9 @@ fn look_after_updates(updates: &mut updates::Updates, gaming: bool) {
         updates.offer_anyway = false;
     }
     match updates.tick(wanted && !gaming && !app.screen_off()) {
-        updates::News::Found(version) => {
-            log(&format!("version {} is available", version_text(version)));
-            app.publish(|s| s.update = version);
+        updates::News::Found(version, build) => {
+            log(&format!("version {} is available", offer_text(version, build)));
+            app.publish(|s| (s.update, s.update_build) = (version, build));
             tray::announce(HWND(app.window.load(SeqCst) as *mut _));
         }
         updates::News::Failed => {
@@ -492,8 +501,9 @@ fn look_after_updates(updates: &mut updates::Updates, gaming: bool) {
     }
     // Turned off, nothing is offered either, unless the button was used.
     let offered = if wanted || updates.offer_anyway { updates.version } else { 0 };
-    if app.state().update != offered {
-        app.publish(|s| (s.update, s.updating) = (offered, 0));
+    let build = if offered != 0 { updates.build } else { 0 };
+    if (app.state().update, app.state().update_build) != (offered, build) {
+        app.publish(|s| (s.update, s.update_build, s.updating) = (offered, build, 0));
     }
 }
 
@@ -629,7 +639,7 @@ fn act(action: u32, started: u64) {
     let own = HWND(app.window.load(SeqCst) as *mut _);
     match action {
         ACTION_LOCK => {
-            if unsafe { LockWorkStation() }.is_err() {
+            if !lock_workstation() {
                 log("Windows refused to lock");
             }
             return;
@@ -669,6 +679,30 @@ fn act(action: u32, started: u64) {
     }
 }
 
+#[cfg(not(feature = "harness"))]
+fn lock_workstation() -> bool {
+    unsafe { LockWorkStation() }.is_ok()
+}
+
+#[cfg(feature = "harness")]
+fn lock_workstation() -> bool {
+    fake::signal("lock");
+    // Windows then says that the session is locked.
+    app().lock(true);
+    true
+}
+
+/// The fake Windows turns its screen off when asked, unless told to ignore it.
+#[cfg(feature = "harness")]
+fn screen_off_through(window: HWND) {
+    let everyone = window == HWND_BROADCAST;
+    fake::signal(if everyone { "screen-off everyone" } else { "screen-off own" });
+    if !fake::yes("screen_stays_on") && (everyone || !fake::yes("ignores_own_window")) {
+        app().screen(false);
+    }
+}
+
+#[cfg(not(feature = "harness"))]
 fn screen_off_through(window: HWND) {
     unsafe {
         let _ = PostMessageW(Some(window), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
@@ -676,6 +710,14 @@ fn screen_off_through(window: HWND) {
 }
 
 fn on_battery() -> bool {
+    #[cfg(feature = "harness")]
+    return fake::yes("battery");
+    #[cfg(not(feature = "harness"))]
+    real_on_battery()
+}
+
+#[cfg(not(feature = "harness"))]
+fn real_on_battery() -> bool {
     let mut status = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
 }
@@ -895,6 +937,14 @@ fn camera_window_open() -> bool {
 
 /// Whether some program is asking Windows to keep the display on, as video players do.
 fn screen_kept_on() -> bool {
+    #[cfg(feature = "harness")]
+    return fake::yes("video");
+    #[cfg(not(feature = "harness"))]
+    real_screen_kept_on()
+}
+
+#[cfg(not(feature = "harness"))]
+fn real_screen_kept_on() -> bool {
     const ES_DISPLAY_REQUIRED: u32 = 0x2;
     let mut state = 0u32;
     let status = unsafe {
@@ -909,6 +959,14 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// The program using a camera right now, according to Windows' privacy records.
 fn camera_user() -> Option<String> {
+    #[cfg(feature = "harness")]
+    return fake::get("camera_user");
+    #[cfg(not(feature = "harness"))]
+    real_camera_user()
+}
+
+#[cfg(not(feature = "harness"))]
+fn real_camera_user() -> Option<String> {
     const WEBCAM: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam";
     let non_packaged = format!("{WEBCAM}\\NonPackaged");
     active_program(WEBCAM).or_else(|| active_program(&non_packaged))
@@ -956,14 +1014,29 @@ fn active_program(path: &str) -> Option<String> {
     found
 }
 
+#[cfg(not(feature = "harness"))]
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+#[cfg(not(feature = "harness"))]
 const RUN_NAME: PCWSTR = w!("Nodoff");
 
+#[cfg(feature = "harness")]
+fn autostart_is_on() -> bool {
+    data_dir().join("run-key").exists()
+}
+
+#[cfg(feature = "harness")]
+fn set_autostart(on: bool) {
+    let path = data_dir().join("run-key");
+    let _ = if on { std::fs::write(path, "") } else { std::fs::remove_file(path) };
+}
+
+#[cfg(not(feature = "harness"))]
 fn autostart_is_on() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS }
 }
 
 /// Starts with Windows at sign-in, through the current user's Run key.
+#[cfg(not(feature = "harness"))]
 fn set_autostart(on: bool) {
     let mut key = HKEY::default();
     unsafe {

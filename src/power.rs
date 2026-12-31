@@ -25,20 +25,33 @@ pub enum Sleep {
     Suspend,
 }
 
-pub fn kind() -> Sleep {
+/// What the PC says about itself: Modern Standby, classic sleep, hibernation. None if it will
+/// not say.
+#[cfg(not(feature = "harness"))]
+fn capabilities() -> Option<(bool, bool, bool)> {
     let mut can = SYSTEM_POWER_CAPABILITIES::default();
     if !unsafe { GetPwrCapabilities(&mut can) } {
-        return Sleep::ScreenOff;
+        return None;
     }
-    choose(can.AoAc, can.SystemS1 || can.SystemS2 || can.SystemS3)
+    Some((can.AoAc, can.SystemS1 || can.SystemS2 || can.SystemS3, can.SystemS4 && can.HiberFilePresent))
+}
+
+/// The fake PC: `sleep=classic`, `modern` or `none`, and `hibernate=1`.
+#[cfg(feature = "harness")]
+fn capabilities() -> Option<(bool, bool, bool)> {
+    use crate::shared::fake;
+    let sleep = fake::get("sleep").unwrap_or_else(|| "classic".into());
+    Some((sleep == "modern", sleep == "classic", fake::yes("hibernate")))
+}
+
+pub fn kind() -> Sleep {
+    capabilities().map_or(Sleep::ScreenOff, |(modern, classic, _)| choose(modern, classic))
 }
 
 /// The ACTION_ values this PC can do, in the order they are offered.
 pub fn actions() -> Vec<u32> {
-    let mut can = SYSTEM_POWER_CAPABILITIES::default();
-    let known = unsafe { GetPwrCapabilities(&mut can) };
-    let classic = can.SystemS1 || can.SystemS2 || can.SystemS3;
-    offer(!known || can.AoAc, classic, known && can.SystemS4 && can.HiberFilePresent)
+    let (modern, classic, hibernate) = capabilities().unwrap_or((true, false, false));
+    offer(modern, classic, hibernate)
 }
 
 fn offer(modern_standby: bool, classic_sleep: bool, hibernate: bool) -> Vec<u32> {
@@ -68,6 +81,9 @@ fn choose(modern_standby: bool, classic_sleep: bool) -> Sleep {
 /// Starts Windows' own screen-off and sleep countdowns again, as a key press would. Nothing stays
 /// requested afterwards, so it cannot outlive Nodoff or pass for a video keeping the screen on.
 pub fn stay_awake() {
+    #[cfg(feature = "harness")]
+    return crate::shared::fake::signal("stay-awake");
+    #[cfg(not(feature = "harness"))]
     unsafe {
         SetThreadExecutionState(ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     }
@@ -75,7 +91,15 @@ pub fn stay_awake() {
 
 /// Sleeps or hibernates, leaving wake timers working. False if Windows said no.
 pub fn suspend(hibernate: bool) -> bool {
+    #[cfg(feature = "harness")]
+    {
+        use crate::shared::fake;
+        fake::signal(if hibernate { "hibernate" } else { "suspend" });
+        return !fake::yes("refuses_to_sleep");
+    }
+    #[cfg(not(feature = "harness"))]
     allow_shutdown();
+    #[cfg(not(feature = "harness"))]
     unsafe { SetSuspendState(hibernate, false, false) }
 }
 

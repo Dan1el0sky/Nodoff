@@ -19,7 +19,7 @@ These are the owner's standing wishes.
 2. **Never save, open or look at a camera picture.** Frames stay in memory. Logs hold numbers only. Do not add code that writes an image, and do not open captured images while debugging.
 3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`). GitHub normally gets only `main` and version tags, but push another branch when the owner asks for it.
 4. **Authorship.** The repository owner is the commit author (the repository's git identity is already set, to their GitHub noreply address; never a personal one). Add a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>` trailer.
-5. **Publish only when asked.** No push or release on your own initiative. A new version that reaches `main` is released automatically (section 9), so merge or push there only when the owner says so.
+5. **Publish only when asked.** No push or release on your own initiative. Both ways of publishing are automatic (section 9): every push to a branch with a pull request into `main` puts a public development build on GitHub, and a new version that reaches `main` is released to users. Merge or push to `main` only when the owner says so.
 6. **Nothing private in anything published:** no real names, email addresses, machine names, local paths or lists of installed programs.
 7. **Do not quit, reinstall or reconfigure the copy installed on the development PC** without asking. Test with a separate copy (section 8).
 
@@ -39,7 +39,7 @@ These are the owner's standing wishes.
 - **Window message** `WM_FROM_PANEL` (`WM_APP + 1`) carries commands from the panel back to the tray program: `CMD_CHECK`, `CMD_PAUSE`, `CMD_QUIT`, `CMD_AUTOSTART`, `CMD_TEST`, `CMD_OPEN`, `CMD_UPDATE`, `CMD_CHECK_UPDATE`, and `CMD_SET + setting index` to change a setting.
 - **Exit codes and stdout** carry the camera helper's answers (section 5).
 - **One copy at a time:** mutex `Local\Nodoff`. Starting a second copy opens the settings of the first.
-- **Window classes:** `NodoffApp`, `NodoffPanel`, `NodoffSettings`, `NodoffSetup`, `NodoffCameraTest`, `NodoffDim`.
+- **Window classes:** `NodoffApp`, `NodoffPanel`, `NodoffSettings`, `NodoffSetup`, `NodoffCameraTest`, `NodoffDim`. The test build (section 8) has `NodoffTest...` names instead.
 
 ### Command lines
 
@@ -57,7 +57,8 @@ nodoff-camera.exe <watch ms> <ms between frames> [smallest face] [detail needed]
 nodoff-camera.exe --list        one line per camera, opens none
 nodoff-camera.exe --probe       exit 10 if a camera is plugged in from outside, 11 if not
 
-nodoff-update.exe --check       prints a newer version number, or nothing
+nodoff-update.exe --check       prints a newer version number, or nothing; a development
+                                build adds the build number for a pull request build
 nodoff-update.exe --install     downloads that installer, verifies it and runs it
 ```
 
@@ -121,13 +122,18 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `DOCUMENTATION.md` | This file |
 | `CLAUDE.md` | Short pointer here, loaded by Claude Code at the start of a session |
 | `LICENSE` | GPL-3.0 |
-| `Cargo.toml` | Package, **the version number**, Windows API features, small-size release profile, the `preview` feature |
+| `Cargo.toml` | Package, **the version number**, Windows API features, small-size release profile, the `preview` and `harness` features |
 | `Cargo.lock` | Locked dependency versions |
 | `build.rs` | Puts the icon and version details into the programs |
 | `build.ps1` | Release build with local paths removed from the binaries, then the installer |
 | `.cargo/config.toml` | Builds the C runtime in, so no redistributable is needed |
 | `.gitignore` | Keeps build output, logs and settings out of git |
+| `.github/workflows/build.yml` | On GitHub: all tests, the installer and the installer test. Used by the two below |
+| `.github/workflows/pull-request.yml` | On GitHub: a development build for each pull request, published to `dev-builds` |
 | `.github/workflows/release.yml` | On GitHub: releases a new version that reaches `main` |
+| `tests/e2e.rs` | End-to-end tests of the real programs in a made-up world (section 8) |
+| `tests/fakes/camera.rs` | The tests' stand-in for the camera helper, and for a downloaded installer |
+| `tests/installer.ps1` | Installs, uses, updates and uninstalls the built installer. CI machines only |
 | `release-notes/` | The notes of each release, one file per version (`x.y.z.md`) |
 
 ### `src/`
@@ -135,7 +141,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | File | Contents |
 |---|---|
 | `main.rs` | Tray program. `App` (shared app state, lid, screen, lock, commands), `watch_over`, `cycle`, `single_look`, `act`, `Checker` (starts and reads the camera helper), game pause, keep-awake, autostart, loading and saving settings, `log` |
-| `shared.rs` | What the programs share: class names, commands, modes, setting indexes with `DEFAULTS`, `KEYS` and `CHOICES`, the `State` struct, shared memory, camera pick, version helpers, theme, memory trim, idle time |
+| `shared.rs` | What the programs share: class names (and `fake`, the test build's made-up world), development build numbers and what counts as newer, commands, modes, setting indexes with `DEFAULTS`, `KEYS` and `CHOICES`, the `State` struct, shared memory, camera pick, version helpers, theme, memory trim, idle time |
 | `tray.rs` | The tray icon (drawn by hand into a small bitmap, no graphics library), its animation, tooltip, menu, update notification, and the window procedure for lid, screen, lock and device events |
 | `power.rs` | What this PC can do (Modern Standby or classic sleep, hibernate), `stay_awake`, `suspend` |
 | `game.rs` | Whether a game is in front: exclusive full screen, known to Windows as a game, or in a game store folder |
@@ -146,7 +152,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | File | Contents |
 |---|---|
 | `nodoff-camera.rs` | The camera check (section 5) |
-| `nodoff-update.rs` | GitHub's "latest release" over WinHTTP. Accepts only `Nodoff-Setup-x.y.z.exe` from this repository's releases, and checks its size and SHA-256 before running it silently |
+| `nodoff-update.rs` | GitHub's "latest release" over WinHTTP. Accepts only `Nodoff-Setup-x.y.z.exe` from this repository's releases (a development build also `Nodoff-Dev-Setup-x.y.z-prN-bM.exe` from `dev-builds`), and checks its size and SHA-256 before running it silently |
 | `nodoff-camera-test.rs` | Live view window with a box around the face, in plain GDI. Writes numbers only to `camera-test.log` |
 
 ### `src/bin/nodoff-panel/`
@@ -185,7 +191,7 @@ Everything is in `%LOCALAPPDATA%\Nodoff`:
 |---|---|
 | `settings.txt` | `key=value` lines. If it is missing, this is a first run |
 | `camera.txt` | `ir` or `webcam`, a tab, the camera's name. Missing means automatic |
-| `update.txt` | When GitHub was last asked (moved back after a failure), the newer version, the version already announced, when GitHub last answered |
+| `update.txt` | When GitHub was last asked (moved back after a failure), the newer version, the version already announced, when GitHub last answered, then the build numbers of those two versions |
 | `nodoff.log` | What happened, numbers only. Starts over above 200 kB |
 | `camera-test.log` | Numbers from the camera test |
 | `update\` | The downloaded installer |
@@ -218,14 +224,28 @@ Needs Rust (MSVC toolchain), the Windows SDK and, for the installer, Inno Setup 
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1    # programs and installer
-cargo test --release                                             # unit tests
+cargo test --bins                                                # unit tests
+cargo test --features harness --test e2e -- --test-threads=1     # end-to-end tests, about 10 minutes
 cargo build --release --features preview --bin nodoff-panel      # preview build
 <that build>\release\nodoff-panel.exe --preview <folder>         # draws windows into files
 ```
 
 Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal build is not replaced.
 
-**Testing without disturbing an installed copy:** both would use the same mutex, shared memory, window classes and data folder. Copy the source to a temporary folder, rename those names in the copy (for example add a `T`), and set `LOCALAPPDATA` for the test process to a temporary folder. To drive the logic without a real camera, replace `nodoff-camera.rs` in the copy with a few lines that print a result line and exit with 10, 11 or 12. Always pass `--dry-run`. Afterwards check that no test process is left.
+**Tests must stay up to date:** a change in behaviour comes with a test of it, in the unit tests or in `tests/e2e.rs`.
+
+**The test build** (`--features harness`) is how the end-to-end tests run the real programs without a camera, without sleeping the PC and without touching an installed copy:
+
+- it has its own window classes, mutex and shared memory, and the tests give it its own `LOCALAPPDATA`;
+- `world.txt` in its data folder is the world it sees: `person=` (`face`, `nobody`, `dark`, `far`, `partial`, `error`, `crash`, `hang`), `input_at=`, `screens=`, `sleep=`, `battery=`, `video=`, `game=`, `camera_user=`, `external_camera=`, `github=` (a folder), `dev_build=`, `clock_ahead=` and a few more (`fake::` in the sources);
+- `signals.log` there is what it asked of the world: camera runs, sleep, hibernate, lock, screen off, notifications, installers run;
+- lid, screen, lock and device events are posted to it as `fake::WM_FAKE` messages.
+
+Anything new that asks Windows about the person or the PC, or acts on it, needs its fake there too, behind `#[cfg(feature = "harness")]`. A released program must never be built with that feature; `tests/installer.ps1` checks.
+
+The tests open real windows and a tray icon for some minutes. Do not click them.
+
+**Not covered by any test:** the real camera and face detection, Windows actually sleeping, real monitors, and how things look. Try those with the development build.
 
 **Reading the log:** a line looks like `check: nobody [face=none received=35 frames=18 dim=0 brightness=110 contrast=106 detail=9-12 repeated=0 camera=infrared from=built-in took=3531ms]`. `frames` are pictures that counted, `dim` ones that could not be read, `detail` the lowest and highest seen, `repeated` still pictures skipped.
 
@@ -233,14 +253,22 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 
 ## 9. Releasing
 
-GitHub does the release (`.github/workflows/release.yml`): when `main` gets a version that has no release yet, it builds the installer and publishes it. It runs no tests.
+**A pull request into `main`** (`pull-request.yml`), on every push to its branch:
+
+1. all tests, then a **development build**: the installer, named `Nodoff-Dev-Setup-x.y.z-prN-bM.exe` (pull request N, build M);
+2. installs, uses, updates and uninstalls it;
+3. puts it in the pre-release `dev-builds`, replaces that pull request's older builds, and links it in a comment. Closing the pull request removes them. Forks are tested but nothing of theirs is published.
+
+**A development build** is for the owner to use while trying a change. It says so in the settings window, and looks for updates both in releases and in `dev-builds`: a higher release version, or a higher version or later build of a pull request. The release with its own version number is not offered. Updating to a release makes it an ordinary copy again. Released copies never look at `dev-builds`.
+
+**A merge** (`release.yml`): when `main` gets a version that has no release yet, GitHub runs all the tests again, builds the normal installer and publishes it.
 
 1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`. Small improvements and bug fixes go up by 0.0.1, bigger features by 0.1.0, a very large update by 1.0.0.
-2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you.
-3. Run `cargo test --release`, try an installer made with `build.ps1`, and open a pull request.
-4. Merge it, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
+2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you. A pull request fails without the file.
+3. Run both kinds of test and open a pull request. Try its development build.
+4. Merge, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`. Merge from the PC (`git merge --no-ff`, then push): the button on GitHub puts the profile name on the merge commit.
 
-A merge without a new version releases nothing. If the workflow fails, nothing is published: fix the cause and push, or run it again from the Actions tab.
+A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and push, or run it again from the Actions tab.
 
 The updater depends on all of this: it reads the latest release, takes the version from the tag, needs the asset's exact name and GitHub's SHA-256 digest, and will not take anything else.
 

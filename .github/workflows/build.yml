@@ -1,0 +1,82 @@
+# Tests everything and builds the installer. Used by pull-request.yml and release.yml.
+name: Build and test
+
+on:
+  workflow_call:
+    inputs:
+      development:
+        description: Build a development build, which also updates from pull requests
+        type: boolean
+        default: false
+    outputs:
+      installer:
+        description: The installer's file name, which is also the artifact's name
+        value: ${{ jobs.build.outputs.installer }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Comes with Rust, the Windows SDK and Inno Setup 6.
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      installer: ${{ steps.installer.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check that this version has release notes
+        shell: bash
+        run: |
+          number=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Cargo.toml | head -n 1)
+          test -n "$number" || { echo "::error::no version found in Cargo.toml"; exit 1; }
+          test -f "release-notes/$number.md" || { echo "::error::release-notes/$number.md is missing"; exit 1; }
+
+      - name: Unit tests
+        run: cargo test --bins
+
+      - name: End-to-end tests, with a fake person, PC, monitors and GitHub
+        run: cargo test --features harness --test e2e -- --test-threads=1
+
+      - name: Keep the logs of a failed test
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-logs
+          path: |
+            target/tmp/pc-*/Nodoff/*.log
+            target/tmp/pc-*/Nodoff/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Build the programs and the installer
+        shell: powershell
+        env:
+          NODOFF_PR: ${{ inputs.development && github.event.pull_request.number || '' }}
+          NODOFF_BUILD: ${{ inputs.development && github.run_number || '' }}
+        run: ./build.ps1
+
+      - name: Install, use, update and uninstall it
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/installer.ps1
+
+      - name: Name the installer
+        id: installer
+        shell: bash
+        run: |
+          # build.ps1 only warns when Inno Setup is missing.
+          files=(release/Nodoff*Setup-*.exe)
+          test -f "${files[0]}" || { echo "::error::no installer was built"; exit 1; }
+          echo "name=$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: release/${{ steps.installer.outputs.name }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30

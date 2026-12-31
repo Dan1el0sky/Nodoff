@@ -23,6 +23,8 @@ $iscc = @(
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { Write-Warning 'Inno Setup 6 not found: built the programs only.'; return }
-& $iscc "/DVersion=$version" installer\nodoff.iss
+# A build for a pull request says so, in the program (NODOFF_PR, NODOFF_BUILD) and in its name.
+$name = if ($env:NODOFF_BUILD) { "Nodoff-Dev-Setup-$version-pr$($env:NODOFF_PR)-b$($env:NODOFF_BUILD)" } else { "Nodoff-Setup-$version" }
+& $iscc "/DVersion=$version" "/DName=$name" installer\nodoff.iss
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-Get-FileHash "release\Nodoff-Setup-$version.exe" -Algorithm SHA256 | Format-List Hash, Path
+Get-FileHash "release\$name.exe" -Algorithm SHA256 | Format-List Hash, Path

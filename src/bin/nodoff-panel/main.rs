@@ -1,5 +1,7 @@
 // Copyright (C) 2026 Dan1el0sky
 // SPDX-License-Identifier: GPL-3.0-only
+// The test build swaps the calls to Windows for fakes, which leaves their imports unused.
+#![cfg_attr(feature = "harness", allow(unused_imports, dead_code))]
 
 //! Nodoff's windows. Started when needed and gone afterwards, so nothing here
 //! costs any memory while the app is just watching.
@@ -146,17 +148,16 @@ fn create_window(extra: WINDOW_EX_STYLE) -> Result<HWND> {
 fn create_dim(screen: RECT) -> Result<HWND> {
     unsafe {
         let module = GetModuleHandleW(None)?;
-        let class = w!("NodoffDim");
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(dim_procedure),
             hInstance: module.into(),
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-            lpszClassName: class,
+            lpszClassName: DIM_CLASS,
             ..Default::default()
         });
         let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
         // One row short of the screen, so Windows does not treat it as a full screen program.
-        let window = CreateWindowExW(style, class, w!(""), WS_POPUP, screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top - 1, None, None, Some(module.into()), None)?;
+        let window = CreateWindowExW(style, DIM_CLASS, w!(""), WS_POPUP, screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top - 1, None, None, Some(module.into()), None)?;
         SetLayeredWindowAttributes(window, COLORREF(0), 0, LWA_ALPHA)?;
         Ok(window)
     }
@@ -245,6 +246,8 @@ fn run(island: bool) -> Result<()> {
     let panel_dpi = panel_window.as_ref().map_or(1.0, |p| p.3);
     let local = |x: i32, y: i32| (x as f32 / panel_dpi - MARGIN, y as f32 / panel_dpi - MARGIN);
     let mut shown = false;
+    #[cfg(feature = "harness")]
+    let mut reported = String::new();
     let mut last = Instant::now();
     let mut message = MSG::default();
     let mut tick = 0u32;
@@ -347,6 +350,8 @@ fn run(island: bool) -> Result<()> {
                     done &= notch.island.done();
                     any = true;
                 }
+                #[cfg(feature = "harness")]
+                report(screens, notches, &dim, &mut reported);
                 for (sheet, dim) in dims.iter().zip(dim) {
                     let Some(sheet) = *sheet else { continue };
                     let alpha = (dim.clamp(0.0, 1.0) * 255.0) as u8;
@@ -386,6 +391,27 @@ fn run(island: bool) -> Result<()> {
                 MsgWaitForMultipleObjectsEx(None, 40, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
+    }
+}
+
+/// Tells the test what each display is showing, whenever that changes.
+#[cfg(feature = "harness")]
+fn report(screens: &[Screen], notches: &[Option<Notch>], dim: &[f32], last: &mut String) {
+    let text: String = screens
+        .iter()
+        .zip(notches)
+        .zip(dim)
+        .map(|((screen, notch), dim)| {
+            let shows = notch.as_ref().filter(|n| n.role != Role::Nothing).and_then(|n| n.island.showing());
+            // Only where the dimming is heading is steady enough to report.
+            let target = notch.as_ref().filter(|n| n.role == Role::Full).map_or(0.0, |n| n.island.dim.t);
+            let _ = (dim, screen.area);
+            format!("{} popup={} target={target:.2}\n", screen.area.left, shows.unwrap_or("-"))
+        })
+        .collect();
+    if text != *last {
+        let _ = std::fs::write(data_dir().join("screens.txt"), &text);
+        *last = text;
     }
 }
 
