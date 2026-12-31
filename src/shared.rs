@@ -312,7 +312,7 @@ pub const GAMING: usize = 15;
 pub const UPDATES: usize = 16;
 /// Whether the screens without the popup join every check, or only the warning.
 pub const OTHERS: usize = 17;
-/// A soft tick in the last seconds of the warning.
+/// A chime when five seconds of the warning are left.
 pub const SOUND: usize = 18;
 pub const COUNT: usize = 19;
 pub const DEFAULTS: [u32; COUNT] = [30, 120, 10, 1, 0, 1, 0, 0, 0, 60, 10, 0, 1, 0, 1, 1, 1, 1, 0];

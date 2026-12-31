@@ -82,7 +82,7 @@ The gear on the panel, or **Settings** in the tray menu, opens them all:
 - **Camera** and **sitting distance**.
 - **Show the popup** and **Dim the screen**, with their own choices while a video plays.
 - **On battery:** optionally use different timing, popup, dimming and action while unplugged. They start as copies of your everyday ones.
-- **Sound in the last 3 seconds** (off by default): a soft tick before the PC sleeps.
+- **Sound with 5 seconds left** (off by default): three soft falling notes before the PC sleeps.
 - **Show on external displays:** **Every check** (the default), or **Warning only** to leave external displays alone until the warning. It covers both the message and the dimming, which still follows **Dim the screen**.
 - **Pause while gaming** (on by default): no checks while the window in front is a game. That means one Windows has recognised as a game, one in a Steam, Epic or Xbox game folder, or anything in exclusive full screen. Full screen video normally does not count. If you walk away and leave a game in front, the PC stays awake.
 - **Check for updates daily** (on by default): a notification when there is a newer release, and an **Update** button in the panel. Nothing is downloaded or installed until you press it. The installer is checked against the checksum GitHub publishes for it.

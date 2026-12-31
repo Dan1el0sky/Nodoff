@@ -1,6 +1,6 @@
 [package]
 name = "nodoff"
-version = "1.4.0"
+version = "1.4.1"
 edition = "2021"
 description = "Puts your PC to sleep when you are not in front of it."
 license = "GPL-3.0-only"
