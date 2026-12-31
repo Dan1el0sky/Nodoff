@@ -1,6 +1,6 @@
 # Nodoff: developer documentation
 
-Read this first when picking the project up. It says what the app does, how its parts fit together, what each file holds, how to build, test and release it, and the rules to work by.
+Start here when picking the project up, then read the sections your task needs. It says what the app does, how its parts fit together, what each file holds, how to build, test and release it, and the rules to work by.
 
 `README.md` is for users. This file is for whoever changes the code.
 
@@ -13,12 +13,12 @@ Nodoff is a Windows tray app, written in Rust, that sleeps the PC when the camer
 
 ## 2. Rules to work by
 
-These are the owner's standing wishes.
+These are the owner's standing wishes. `CLAUDE.md` repeats the essential ones, so change both together.
 
 1. **Stay very light.** Idle memory under 1 MB is the headline feature. Anything heavy (camera, windows, network) goes in a separate short-lived program that exits when done, so its memory is freed at once. This goes for the UI too.
 2. **Never save, open or look at a camera picture.** Frames stay in memory. Logs hold numbers only. Do not add code that writes an image, and do not open captured images while debugging.
 3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`).
-4. **Authorship.** The repository owner is the commit author (the repository's git identity is already set, to their GitHub noreply address; never a personal one). Add a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>` trailer.
+4. **Authorship.** The repository owner is the commit author, with their GitHub noreply address (`<id>+<username>@users.noreply.github.com`), never a personal one. Check `git config user.email` before committing: if it differs, as it can in a cloud session, pass `--author` with the name and address from the owner's earlier commits. Add a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>` trailer.
 5. **Finished code gets a pull request; merging waits for the owner.** When the code is finished, push its branch and open a pull request into `main`: the tests run there. Both ways of publishing are automatic (section 9): every push to a branch with a pull request into `main` puts a public development build on GitHub, and a new version that reaches `main` is released to users. Merge or push to `main` only when the owner says so.
 6. **Nothing private in anything published:** no real names, email addresses, machine names, local paths or lists of installed programs.
 7. **Do not quit, reinstall or reconfigure the copy installed on the development PC** without asking. Test with a separate copy (section 8).
@@ -121,7 +121,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 |---|---|
 | `README.md` | For users: what it does, install, memory figures, settings, privacy, file table |
 | `DOCUMENTATION.md` | This file |
-| `CLAUDE.md` | Short pointer here, loaded by Claude Code at the start of a session |
+| `CLAUDE.md` | The essential rules, loaded by Claude Code at the start of a session |
 | `LICENSE` | GPL-3.0 |
 | `Cargo.toml` | Package, **the version number**, Windows API features, small-size release profile, the `preview` and `harness` features |
 | `Cargo.lock` | Locked dependency versions |
@@ -281,17 +281,7 @@ The updater depends on all of this: it reads the latest release, takes the versi
 
 The installer is not code-signed, so SmartScreen warns.
 
-## 10. Versions
-
-| Version | What changed |
-|---|---|
-| 1.0.0 | First release: infrared or webcam, warning, settings, setup, pause while gaming |
-| 1.1.0 | Several screens, closed lid, virtual cameras only when picked, version in settings |
-| 1.2.0 | Stays awake while seen, self-update, covered and "camera off" pictures no longer read as nobody |
-| 1.3.0 | External displays can be kept for the warning only |
-| 1.3.1 | A button to check for updates at once, showing when it last did |
-
-## 11. Known limits and untested
+## 10. Known limits and untested
 
 - A partly covered camera can still read as "nobody".
 - A camera facing a completely plain wall reads as covered, so the PC stays awake.

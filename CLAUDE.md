@@ -7,6 +7,7 @@ Before changing code, read the relevant parts of `DOCUMENTATION.md`; keep it up 
 - Keep memory use very low, UI too.
 - Never save, open or view camera pictures.
 - One new named branch from `main` per change; commit often, descriptively.
-- Author: owner (GitHub noreply address). Co-author: Claude.
+- Author: owner (GitHub noreply address; check `git config`). Co-author: Claude.
 - Finished: push and open a PR with a descriptive title and description.
 - Publish nothing private (names, emails, machine names, paths).
+- Ask before changing this file; keep it very concise.
