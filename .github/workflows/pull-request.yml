@@ -22,6 +22,14 @@ jobs:
     with:
       development: true
 
+  # How long each test took, for next time. A fork's run cannot write it.
+  times:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/save-times.yml
+
   publish:
     needs: build
     # Only this repository's own branches: a fork's build is never published.

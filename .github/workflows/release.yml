@@ -41,6 +41,14 @@ jobs:
     if: needs.check.outputs.released == 'false'
     uses: ./.github/workflows/build.yml
 
+  # How long each test took, for next time.
+  times:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/save-times.yml
+
   publish:
     needs: [check, build]
     runs-on: ubuntu-latest

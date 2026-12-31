@@ -1,6 +1,6 @@
 # Tests everything and builds the installer. Used by pull-request.yml and release.yml.
 # The work is spread over 10 machines at once: 8 for the end-to-end tests, one for the unit tests and
-# one for the installer.
+# one for the installer. A small one first reads how long each end-to-end test took last time.
 name: Build and test
 
 on:
@@ -32,7 +32,35 @@ jobs:
       - name: Unit tests
         run: cargo test --bins
 
+  # Every machine has to share the tests out by the same times, or a test could end up on none. So
+  # they are read once, before any of them start.
+  times:
+    name: test times
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The file in the code, then what GitHub measured, which wins. Before the first run has saved
+      # its times there is no test-times branch.
+      - name: Read the test times
+        run: |
+          cp tests/e2e-times.txt times.txt
+          if git fetch -q --depth 1 origin test-times; then
+            echo >> times.txt
+            git show FETCH_HEAD:e2e-times.txt >> times.txt
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-times
+          path: times.txt
+          overwrite: true
+
   end-to-end:
+    needs: times
     name: end-to-end ${{ matrix.machine }}
     runs-on: windows-2025
     timeout-minutes: 30
@@ -46,9 +74,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-times
+
       # With a fake person, PC, monitors and GitHub. The longest test goes first, each to the machine
-      # with the least to do so far, by the times in tests/e2e-times.txt. A new test is picked up by
-      # itself.
+      # with the least to do so far, by how long it took last time. A new test is picked up by itself.
       - name: This machine's share of the end-to-end tests
         shell: bash
         env:
@@ -58,7 +89,7 @@ jobs:
           set -o pipefail
           all=$(cargo test --features harness --test e2e -- --list --format terse | tr -d '\r' | sed -n 's/: test$//p')
           mine=$(awk 'NR == FNR { seconds[$2] = $1; next } { s = ($1 in seconds) ? seconds[$1] : 15; print s, $1 }' \
-              <(tr -d '\r' < tests/e2e-times.txt) <(echo "$all") |
+              <(tr -d '\r' < times.txt) <(echo "$all") |
             LC_ALL=C sort -k1,1nr -k2,2 |
             awk -v n="$MACHINES" -v m="$MACHINE" '{
               to = 1
@@ -69,7 +100,17 @@ jobs:
           # With no names, every test would run.
           test -n "$mine" || { echo "::error::no tests for this machine"; exit 1; }
           echo "$(echo "$mine" | wc -l) of $(echo "$all" | wc -l) tests"
-          cargo test --features harness --test e2e -- --test-threads=1 --exact $mine
+          cargo test --features harness --test e2e -- --test-threads=1 --exact $mine |
+            bash tests/time-tests.sh "e2e-times-$MACHINE.txt"
+
+      - name: Hand on how long the tests took
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-times-${{ matrix.machine }}
+          path: e2e-times-${{ matrix.machine }}.txt
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: Keep the logs of a failed test
         if: failure()
