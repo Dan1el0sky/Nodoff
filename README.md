@@ -13,7 +13,7 @@
 Nodoff is a small Windows tray app. When you stop touching the keyboard and mouse, it takes a quick look through your camera. If you are there, nothing happens. If nobody is, it warns you for a few seconds and then puts the PC to sleep.
 
 <p align="center">
-  <img src="docs/warning.png" width="100%" alt="The warning: Still nobody, sleeping in 9 s, press a key to stay">
+  <img src="docs/warning.png" width="100%" alt="The warning: Sleeping soon, 9 seconds left, move the mouse to stay">
 </p>
 <p align="center">
   <img src="docs/panel.png" width="100%" alt="The panel that opens from the tray icon">
@@ -29,6 +29,8 @@ On the first start a short setup opens: pick your camera (with a live view, so y
 
 After that, look for the viewfinder icon by the clock (it may be under the **^** arrow). Click it for the panel, or right-click for the menu.
 
+The panel shows what Nodoff is doing, the three everyday settings (**Check when idle for**, **Warning countdown** and **If you walk away**), and buttons to pause (30 minutes, 1 hour, 2 hours or until restart), check at once or quit. Quit asks for a second press.
+
 ## What you need
 
 - Windows 11, 64-bit. Windows 10 (1809 or later) should work but has not been tested yet
@@ -41,9 +43,9 @@ After that, look for the viewfinder icon by the clock (it may be under the **^**
 3. If it finds none, a warning appears and it keeps looking. Pressing a key, moving the mouse or coming back into view cancels it.
 4. If the countdown ends and there is still nobody, the PC sleeps.
 
-It checks less often while a video keeps the screen on. While it can see you, it holds back Windows' own screen-off and sleep timers, so sitting still to read doesn't put the PC to sleep. With the lid closed it carries on only with an ordinary webcam plugged in from outside, and otherwise pauses and says so in the panel. The everyday times are in the panel.
+It checks less often while a video keeps the screen on. While it can see you, it holds back Windows' own screen-off and sleep timers, so sitting still to read doesn't put the PC to sleep. With the lid closed it carries on only with an ordinary webcam plugged in from outside, and otherwise pauses and says so in the panel.
 
-With several displays, dimming covers them all. With a camera built into the laptop, the popup shows on the laptop's screen and the others say to look there. With a plug-in camera it shows on the main one. **Show on external displays** behind the gear can keep the other displays out of ordinary checks, so that they show and dim only for the warning.
+With several displays, dimming covers them all. With a camera built into the laptop, the popup shows on the laptop's screen and the others say to look there. With a plug-in camera it shows on the main one. **Show on external displays** behind the gear can keep the other displays out of ordinary checks, so that they show and dim only for the warning. By default the popup appears only for the warning, and when you press **Check now**.
 
 ## How light it is
 
@@ -74,11 +76,13 @@ While idle, counting pages shared with other programs, it is under 3 MB, with ab
 
 ## Settings
 
-The gear on the panel opens the rest:
+The gear on the panel, or **Settings** in the tray menu, opens them all:
 
 - **If you walk away:** sleep, hibernate, lock, or turn the screen off. Only what your PC can do is offered.
-- **On battery:** optionally use different timing, popup, dimming and action while unplugged.
 - **Camera** and **sitting distance**.
+- **Show the popup** and **Dim the screen**, with their own choices while a video plays.
+- **On battery:** optionally use different timing, popup, dimming and action while unplugged. They start as copies of your everyday ones.
+- **Sound in the last 3 seconds** (off by default): a soft tick before the PC sleeps.
 - **Show on external displays:** **Every check** (the default), or **Warning only** to leave external displays alone until the warning. It covers both the message and the dimming, which still follows **Dim the screen**.
 - **Pause while gaming** (on by default): no checks while the window in front is a game. That means one Windows has recognised as a game, one in a Steam, Epic or Xbox game folder, or anything in exclusive full screen. Full screen video normally does not count. If you walk away and leave a game in front, the PC stays awake.
 - **Check for updates daily** (on by default): a notification when there is a newer release, and an **Update** button in the panel. Nothing is downloaded or installed until you press it. The installer is checked against the checksum GitHub publishes for it.
@@ -87,7 +91,7 @@ The gear on the panel opens the rest:
 
 ## Cameras
 
-Nodoff uses the infrared camera if there is one and the webcam if not. You can pick a particular one in setup or behind the gear. **Camera test** shows what the camera sees and whether it counts you.
+Nodoff uses the infrared camera if there is one and the webcam if not. You can pick a particular one in setup or behind the gear. **Test the camera** shows what the camera sees and whether it counts you.
 
 | | Infrared | Webcam |
 |---|---|---|
@@ -95,6 +99,10 @@ Nodoff uses the infrared camera if there is one and the webcam if not. You can p
 | Camera light comes on at each check | Depends on the PC | Yes, on most |
 
 A covered camera of either kind, a webcam in a dark room and a still "camera off" picture give Nodoff nothing to judge by. It does not guess: it leaves the PC awake, and Windows' own sleep timer still applies. It counts a picture only if it changes from frame to frame and has sharp edges in it, so a camera facing a completely plain wall is treated the same way.
+
+## Accessibility
+
+The panel and windows work from the keyboard: Tab or the arrows to move, Left and Right to change a value, Enter to press, Esc to close. They use your high contrast colours and grow with Windows' text size. A screen reader is told the control you are on and the warning; this has not been tried with a real screen reader, and there is no full tree of controls for it to explore.
 
 ## Privacy
 
