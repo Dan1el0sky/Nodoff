@@ -115,7 +115,8 @@ impl App {
             s.camera = camera.into();
             s.gaming = 0;
             s.since = now;
-            s.until = now + lasts;
+            // A pause until restart is a countdown that never ends.
+            s.until = now.saturating_add(lasts);
         });
     }
 
@@ -131,6 +132,7 @@ impl App {
 
     /// Back to doing nothing in particular.
     fn rest(&self) {
+        self.publish(|s| s.asked = 0);
         self.hint(HINT_NONE);
         if self.lid_blocks() {
             // Paused with no end: it lasts as long as the lid stays shut.
@@ -212,10 +214,22 @@ impl App {
         match command {
             CMD_CHECK => self.check_now.store(true, SeqCst),
             CMD_PAUSE => {
-                let resume = self.is_paused();
-                self.paused_until.store(if resume { 0 } else { now_ms() + 3_600_000 }, SeqCst);
+                let resume = value == 0 && self.is_paused();
+                let minutes = if value == 0 { 60 } else { value };
+                let until = match minutes {
+                    _ if resume => 0,
+                    PAUSE_FOREVER => u64::MAX,
+                    minutes => now_ms() + u64::from(minutes) * 60_000,
+                };
+                self.paused_until.store(until, SeqCst);
                 self.rest();
-                log(if resume { "resumed" } else { "paused for 1 hour" });
+                log(&match minutes {
+                    _ if resume => "resumed".into(),
+                    PAUSE_FOREVER => "paused until resumed".into(),
+                    60 => "paused for 1 hour".into(),
+                    120 => "paused for 2 hours".into(),
+                    minutes => format!("paused for {minutes} minutes"),
+                });
             }
             CMD_QUIT => self.quit.store(true, SeqCst),
             CMD_TEST => {
@@ -226,7 +240,12 @@ impl App {
                 self.publish(|s| s.autostart = autostart_is_on().into());
             }
             c if (CMD_SET..CMD_SET + COUNT).contains(&c) && CHOICES[c - CMD_SET].contains(&value) => {
-                self.publish(|s| s.settings[c - CMD_SET] = value);
+                self.publish(|s| {
+                    if c - CMD_SET == BATTERY && value == 1 && s.settings[BATTERY] == 0 {
+                        start_battery_settings(&mut s.settings);
+                    }
+                    s.settings[c - CMD_SET] = value;
+                });
                 save_settings(self.state().settings);
             }
             CMD_OPEN => open_window("--settings"),
@@ -507,17 +526,16 @@ fn look_after_updates(updates: &mut updates::Updates, gaming: bool) {
     }
 }
 
-/// One look on request: shows the result and never sleeps.
+/// One look on request: shows the result and never sleeps. It was asked for, so the popup says
+/// how it went even where checks are otherwise silent.
 fn single_look(checker: &mut Checker) -> bool {
     let app = app();
     let kept_on = screen_kept_on();
-    app.publish(|s| s.screen_kept_on = kept_on.into());
+    app.publish(|s| (s.screen_kept_on, s.asked) = (kept_on.into(), 1));
     app.hint(HINT_NONE);
     let moves = app.lid_moves.load(SeqCst);
     app.show(LOOKING, true, 0);
-    if app.state().show_checks() || app.state().dim() == 2 {
-        ensure_island();
-    }
+    ensure_island();
     let seen = checker.look("check now", FIRST_LOOK_MS, 0, &mut || app.quit.load(SeqCst) || app.lid_moves.load(SeqCst) != moves);
     let found = matches!(seen, Seen::Face);
     match seen {
@@ -812,7 +830,10 @@ impl Checker {
             }
             self.hung = None;
         }
+        // Until the helper says otherwise, a look that fails has no reason to give.
+        app().publish(|s| s.why = WHY_OTHER);
         if let Some(program) = camera_user() {
+            app().publish(|s| s.why = WHY_IN_USE);
             return (Seen::Unknown, format!("camera in use by {program}"));
         }
 
@@ -878,6 +899,9 @@ impl Checker {
             let _ = reader.join();
         }
         lines.try_iter().for_each(&mut take);
+        if status.code() == Some(12) {
+            app().publish(|s| s.why = WHY_DARK);
+        }
         let seen = match status.code() {
             Some(10) => Seen::Face,
             Some(11) => Seen::Nobody,

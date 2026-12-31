@@ -24,6 +24,8 @@ mod preview;
 mod screens;
 mod settings;
 mod setup;
+mod sound;
+mod speak;
 #[path = "../../shared.rs"]
 mod shared;
 mod ui;
@@ -32,7 +34,7 @@ mod window;
 use std::cell::RefCell;
 use std::time::Instant;
 
-use canvas::{Canvas, DARK, LIGHT};
+use canvas::{palette, Canvas};
 use panel::{Panel, ALL, HEIGHT, MARGIN, WIDTH};
 use shared::*;
 use island::Island;
@@ -40,10 +42,10 @@ use screens::{roles, screens, Role, Screen};
 use windows::core::{w, Result, BOOL, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{GetStockObject, ScreenToClient, BLACK_BRUSH, HBRUSH, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -53,10 +55,30 @@ enum Event {
     Leave,
     Down(i32, i32),
     Up(i32, i32),
+    /// A notch of the mouse wheel over this point of the window; true is up.
+    Wheel(i32, i32, bool),
+    /// A key, and whether Shift was held.
+    Key(u16, bool),
+    /// Windows moved the window to a screen with another scale, and suggests putting it here.
+    Dpi(f32, i32, i32),
     Close,
 }
 
 thread_local!(static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) });
+
+fn key(w: WPARAM) -> Event {
+    let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+    Event::Key(w.0 as u16, shift)
+}
+
+/// The wheel is reported in screen pixels; the windows think in their own.
+fn wheel(window: HWND, w: WPARAM, x: i32, y: i32) -> Event {
+    let mut at = POINT { x, y };
+    unsafe {
+        let _ = ScreenToClient(window, &mut at);
+    }
+    Event::Wheel(at.x, at.y, (w.0 >> 16) as i16 > 0)
+}
 
 fn push(event: Event) {
     EVENTS.with_borrow_mut(|e| e.push(event));
@@ -83,8 +105,10 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
             push(Event::Up(x, y));
         }
+        WM_MOUSEWHEEL => push(wheel(window, w, x, y)),
         WM_ACTIVATE if w.0 & 0xffff == WA_INACTIVE as usize => push(Event::Close),
-        WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => push(Event::Close),
+        // Esc too: the panel may only have to take the pauses back.
+        WM_KEYDOWN => push(key(w)),
         WM_CLOSE => push(Event::Close),
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
@@ -114,7 +138,8 @@ struct Notch {
 impl Notch {
     fn new(screen: Screen, role: Role) -> Result<Notch> {
         let window = create_window(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)?;
-        let dpi = screen.dpi;
+        let across = (screen.area.right - screen.area.left) as f32;
+        let dpi = (screen.dpi * text_scale()).min(across / island::WIDTH);
         let x = (screen.area.left + screen.area.right) / 2 - (island::WIDTH * dpi / 2.0) as i32;
         let canvas = Canvas::new((island::WIDTH * dpi).ceil() as i32, (island::HEIGHT * dpi).ceil() as i32)?;
         Ok(Notch { window, canvas, island: Island::new(), origin: POINT { x, y: screen.area.top }, dpi, role, shown: false })
@@ -207,7 +232,7 @@ fn run(island: bool) -> Result<()> {
     let shared = Shared::open();
     let Some(shared) = shared else { return Ok(()) };
     let light = light_theme(w!("SystemUsesLightTheme"));
-    let palette = if light { &LIGHT } else { &DARK };
+    let palette = &palette(light);
     let moving = animations();
 
     let mut dims = Vec::new();
@@ -232,7 +257,7 @@ fn run(island: bool) -> Result<()> {
         }
         let (work, dpi) = monitor(cursor, MONITOR_DEFAULTTONEAREST);
         // Smaller, rather than off the top, on a short screen.
-        let dpi = dpi.min((work.bottom - work.top) as f32 / (HEIGHT + 24.0));
+        let dpi = (dpi * text_scale()).min((work.bottom - work.top) as f32 / (HEIGHT + 24.0));
         let origin = POINT {
             x: work.right - ((WIDTH + MARGIN + 12.0) * dpi) as i32,
             y: work.bottom - ((HEIGHT + MARGIN + 12.0) * dpi) as i32,
@@ -246,6 +271,9 @@ fn run(island: bool) -> Result<()> {
     let panel_dpi = panel_window.as_ref().map_or(1.0, |p| p.3);
     let local = |x: i32, y: i32| (x as f32 / panel_dpi - MARGIN, y as f32 / panel_dpi - MARGIN);
     let mut shown = false;
+    // The second of the warning that has had its tick, and whether it has been read out.
+    let mut ticked = 0;
+    let mut read_out = false;
     #[cfg(feature = "harness")]
     let mut reported = String::new();
     let mut last = Instant::now();
@@ -289,6 +317,23 @@ fn run(island: bool) -> Result<()> {
                                 }
                             }
                         }
+                        Event::Wheel(x, y, up) => {
+                            let (x, y) = local(x, y);
+                            if let (Some((command, value)), Ok(app)) = (panel.wheel(x, y, up), &app) {
+                                unsafe {
+                                    let _ = PostMessageW(Some(*app), WM_FROM_PANEL, WPARAM(command), LPARAM(value as isize));
+                                }
+                            }
+                        }
+                        Event::Key(key, shift) => {
+                            if let (Some((command, value)), Ok(app)) = (panel.key(key, shift), &app) {
+                                unsafe {
+                                    let _ = PostMessageW(Some(*app), WM_FROM_PANEL, WPARAM(command), LPARAM(value as isize));
+                                }
+                            }
+                        }
+                        // It closes as soon as it loses the focus, so it never changes screen.
+                        Event::Dpi(..) => {}
                         Event::Close => panel.close(),
                     }
                 }
@@ -308,11 +353,20 @@ fn run(island: bool) -> Result<()> {
                     canvas.end();
                     canvas.present(*window, Some(*origin), panel.alpha());
                 }
+                if let Some(text) = panel.news() {
+                    speak::say(*window, &text);
+                }
                 (frame, panel.done())
             }
             View::Islands(screens, notches, others) => {
                 // Without the tray program the last state it wrote is stale, so show nothing.
                 let current = if app.is_err() { State { mode: WATCHING, ..state } } else { state };
+                // A soft tick for each of the last three seconds, where that is wanted.
+                let second = panel::remaining(&current, now).div_ceil(1000);
+                if current.mode == WARNING && current.get(SOUND) != 0 && (1..=3).contains(&second) && second != ticked {
+                    ticked = second;
+                    sound::tick();
+                }
                 // Which camera looks can change while this is up, and the screens follow it.
                 let wanted = roles(screens, current.camera_at == CAMERA_PLUGGED_IN);
                 let warning_only = current.get(OTHERS) == 0;
@@ -349,6 +403,12 @@ fn run(island: bool) -> Result<()> {
                     frame |= draw;
                     done &= notch.island.done();
                     any = true;
+                }
+                if current.mode != WARNING {
+                    read_out = false;
+                } else if let (false, Some(notch)) = (read_out, notches.iter().flatten().next()) {
+                    speak::say(notch.window, &island::warning_words(current.get(ACTION), second));
+                    read_out = true;
                 }
                 #[cfg(feature = "harness")]
                 report(screens, notches, &dim, &mut reported);

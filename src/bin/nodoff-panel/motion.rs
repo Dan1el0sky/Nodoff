@@ -79,14 +79,15 @@ impl Swap {
         let first = self.parts.is_empty();
         for part in &mut self.parts {
             part.3.get_or_insert_with(|| {
-                let mut out = Spring::new(0.0, 2000.0, 90.0);
+                let mut out = Spring::new(0.0, 1200.0, 69.0);
                 out.t = 1.0;
                 out
             });
         }
         let mut rise = Spring::new(if first { 1.0 } else { 0.0 }, 320.0, 30.0);
-        // The new text waits a moment so the two never sit on top of each other.
-        let delay = if first { 0.0 } else { 0.1 };
+        // The new text follows close behind: long enough not to sit on the old one, too short for a
+        // blank to show between them.
+        let delay = if first { 0.0 } else { 0.04 };
         if first {
             rise.t = 1.0;
         }

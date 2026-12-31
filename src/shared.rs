@@ -14,8 +14,9 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows::Win32::UI::WindowsAndMessaging::WM_APP;
+use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETHIGHCONTRAST, WM_APP};
 
 /// The names other programs find Nodoff by. The test build has its own, so that testing never
 /// touches an installed copy.
@@ -82,6 +83,7 @@ pub mod fake {
 }
 
 /// Sent by the panel to the tray program: wparam is a CMD_ value, lparam its argument.
+/// CMD_PAUSE takes minutes, PAUSE_FOREVER, or 0 to resume if paused and else pause for an hour.
 pub const WM_FROM_PANEL: u32 = WM_APP + 1;
 pub const CMD_CHECK: usize = 1;
 pub const CMD_PAUSE: usize = 2;
@@ -96,6 +98,41 @@ pub const CMD_OPEN: usize = 6;
 pub const CMD_UPDATE: usize = 7;
 /// Ask GitHub for a newer release now.
 pub const CMD_CHECK_UPDATE: usize = 8;
+
+/// A pause that lasts until it is ended by hand, or Nodoff starts again.
+pub const PAUSE_FOREVER: u32 = u32::MAX;
+/// The pauses on offer, in minutes, with how the panel and the tray menu name them.
+pub const PAUSES: [(u32, &str, &str); 4] =
+    [(30, "30 min", "30 minutes"), (60, "1 h", "1 hour"), (120, "2 h", "2 hours"), (PAUSE_FOREVER, "Until restart", "Until restart")];
+/// A countdown longer than this is a pause with no end.
+pub const ENDLESS_MS: u64 = 86_400_000;
+
+/// What is left of a countdown, as words: "45 s", "12 min", "1 h 30 min".
+pub fn countdown_text(ms: u64) -> String {
+    let seconds = ms.div_ceil(1000).max(1);
+    if seconds < 120 {
+        return format!("{seconds} s");
+    }
+    match (seconds.div_ceil(60) / 60, seconds.div_ceil(60) % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// Why a look came to nothing: a WHY_ value.
+pub const WHY_OTHER: u32 = 0;
+pub const WHY_DARK: u32 = 1;
+pub const WHY_IN_USE: u32 = 2;
+
+/// The title and the line under it for a look that came to nothing.
+pub fn unavailable_words(why: u32) -> (&'static str, &'static str) {
+    match why {
+        WHY_DARK => ("Too dark to see", "Or the camera is covered. Staying awake"),
+        WHY_IN_USE => ("Camera in use", "Another app has it. Staying awake"),
+        _ => ("Camera unavailable", "Staying awake"),
+    }
+}
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -275,16 +312,31 @@ pub const GAMING: usize = 15;
 pub const UPDATES: usize = 16;
 /// Whether the screens without the popup join every check, or only the warning.
 pub const OTHERS: usize = 17;
-pub const COUNT: usize = 18;
-pub const DEFAULTS: [u32; COUNT] = [30, 120, 10, 1, 1, 1, 0, 0, 0, 60, 10, 0, 1, 0, 1, 1, 1, 1];
+/// A soft tick in the last seconds of the warning.
+pub const SOUND: usize = 18;
+pub const COUNT: usize = 19;
+pub const DEFAULTS: [u32; COUNT] = [30, 120, 10, 1, 0, 1, 0, 0, 0, 60, 10, 0, 1, 0, 1, 1, 1, 1, 0];
 pub const KEYS: [&str; COUNT] = [
     "every", "video", "warn", "dim", "show", "video_dim", "video_show", "action", "battery", "battery_every",
-    "battery_warn", "battery_show", "battery_dim", "battery_action", "distance", "gaming", "updates", "other_displays",
+    "battery_warn", "battery_show", "battery_dim", "battery_action", "distance", "gaming", "updates", "other_displays", "sound",
 ];
 pub const CHOICES: [&[u32]; COUNT] = [
-    &[15, 30, 60, 120], &[60, 120, 300], &[5, 10, 20], &[0, 1, 2], &[0, 1], &[0, 1, 2], &[0, 1], &[0, 1, 2, 3],
-    &[0, 1], &[15, 30, 60, 120, 300], &[5, 10, 20], &[0, 1], &[0, 1, 2], &[0, 1, 2, 3], &[0, 1, 2], &[0, 1], &[0, 1], &[0, 1],
+    &[15, 30, 60, 120, 300], &[60, 120, 300], &[5, 10, 20, 30], &[0, 1, 2], &[0, 1], &[0, 1, 2], &[0, 1], &[0, 1, 2, 3],
+    &[0, 1], &[15, 30, 60, 120, 300], &[5, 10, 20, 30], &[0, 1], &[0, 1, 2], &[0, 1, 2, 3], &[0, 1, 2], &[0, 1], &[0, 1], &[0, 1], &[0, 1],
 ];
+
+/// The everyday settings and their battery versions.
+pub const ON_BATTERY_TOO: [(usize, usize); 5] =
+    [(EVERY, BATTERY_EVERY), (WARN, BATTERY_WARN), (SHOW, BATTERY_SHOW), (DIM, BATTERY_DIM), (ACTION, BATTERY_ACTION)];
+
+/// Battery settings that were never touched start as copies of the everyday ones.
+pub fn start_battery_settings(settings: &mut [u32; COUNT]) {
+    if ON_BATTERY_TOO.iter().all(|&(_, battery)| settings[battery] == DEFAULTS[battery]) {
+        for (everyday, battery) in ON_BATTERY_TOO {
+            settings[battery] = settings[everyday];
+        }
+    }
+}
 
 pub const ACTION_SLEEP: u32 = 0;
 pub const ACTION_HIBERNATE: u32 = 1;
@@ -296,7 +348,7 @@ pub fn action_words(action: u32) -> (&'static str, &'static str) {
     match action {
         ACTION_HIBERNATE => ("Hibernating in", "Hibernates"),
         ACTION_LOCK => ("Locking in", "Locks"),
-        ACTION_SCREEN_OFF => ("Screen off in", "Screen off"),
+        ACTION_SCREEN_OFF => ("Screen off in", "Turns the screen off"),
         _ => ("Sleeping in", "Sleeps"),
     }
 }
@@ -326,6 +378,10 @@ pub struct State {
     pub updating: u32,
     /// A CHECK_ value, after the button was pressed.
     pub check: u32,
+    /// 1 while the look under way was asked for with "Check now".
+    pub asked: u32,
+    /// A WHY_ value, while the mode is UNAVAILABLE.
+    pub why: u32,
     /// When GitHub last answered, in seconds since 1970, or 0.
     pub checked_at: u64,
 }
@@ -342,14 +398,7 @@ impl State {
         if self.on_battery == 0 || self.settings[BATTERY] == 0 {
             return setting;
         }
-        match setting {
-            EVERY => BATTERY_EVERY,
-            WARN => BATTERY_WARN,
-            SHOW => BATTERY_SHOW,
-            DIM => BATTERY_DIM,
-            ACTION => BATTERY_ACTION,
-            other => other,
-        }
+        ON_BATTERY_TOO.iter().find(|pair| pair.0 == setting).map_or(setting, |pair| pair.1)
     }
 
     /// The setting in effect now.
@@ -397,6 +446,44 @@ impl Shared {
 
     pub fn write(&self, state: State) {
         unsafe { std::ptr::write_volatile(self.0, state) }
+    }
+}
+
+/// Windows' "Text size" setting, as a factor from 1 to 2.25. The windows are drawn that much larger.
+pub fn text_scale() -> f32 {
+    #[cfg(feature = "harness")]
+    let percent = fake::number("text_scale") as u32;
+    #[cfg(not(feature = "harness"))]
+    let percent = {
+        let mut data = 100u32;
+        let mut size = 4u32;
+        unsafe {
+            let _ = RegGetValueW(
+                HKEY_CURRENT_USER,
+                w!("Software\\Microsoft\\Accessibility"),
+                w!("TextScaleFactor"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&mut data as *mut u32).cast()),
+                Some(&mut size),
+            );
+        }
+        data
+    };
+    percent.clamp(100, 225) as f32 / 100.0
+}
+
+/// Whether Windows is set to a high contrast theme, whose colours are then used instead of ours.
+pub fn high_contrast() -> bool {
+    #[cfg(feature = "harness")]
+    return fake::yes("high_contrast");
+    #[cfg(not(feature = "harness"))]
+    {
+        let mut info = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, info.cbSize, Some((&mut info as *mut HIGHCONTRASTW).cast()), Default::default());
+        }
+        info.dwFlags.contains(HCF_HIGHCONTRASTON)
     }
 }
 

@@ -4,8 +4,8 @@
 //! The island at the top of the screen, under the camera. It melts out of the screen border:
 //! small while the camera looks and when it finds you, grown into the warning when nobody is there.
 
-use crate::canvas::{Canvas, Font, Palette, Rgba, Seg, DARK};
-use crate::motion::{lerp, Finder, Odo, Spring, Swap, STEP};
+use crate::canvas::{palette, Canvas, Font, Palette, Rgba, Seg, DARK};
+use crate::motion::{lerp, Finder, Spring, Swap, STEP};
 use crate::panel::remaining;
 use crate::shared::*;
 
@@ -15,7 +15,7 @@ pub const HEIGHT: f32 = 130.0;
 const CX: f32 = WIDTH / 2.0;
 
 const SMALL: (f32, f32) = (236.0, 54.0);
-const BIG: (f32, f32) = (384.0, 88.0);
+const BIG: (f32, f32) = (300.0, 88.0);
 
 /// Black like the screen border it pours out of, in either theme.
 const INK: Palette = Palette {
@@ -25,8 +25,32 @@ const INK: Palette = Palette {
     ..DARK
 };
 
+/// INK, or Windows' own colours where high contrast is on.
+fn ink() -> Palette {
+    if high_contrast() {
+        palette(false)
+    } else {
+        INK
+    }
+}
+
 fn unit(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
+}
+
+/// What a screen reader is told when the warning starts.
+pub fn warning_words(action: u32, seconds: u64) -> String {
+    format!("{} in {seconds} seconds. Press a key or move the mouse to stay.", soon(action).trim_end_matches(" soon"))
+}
+
+/// The warning's title: what is about to happen.
+fn soon(action: u32) -> &'static str {
+    match action {
+        ACTION_HIBERNATE => "Hibernating soon",
+        ACTION_LOCK => "Locking soon",
+        ACTION_SCREEN_OFF => "Screen off soon",
+        _ => "Sleeping soon",
+    }
 }
 
 /// The outline: round as a bead while narrow, with sides that pinch into a neck as it stretches,
@@ -60,6 +84,7 @@ fn melt(w: f32, h: f32, belly: f32, pinch: f32) -> Vec<Seg> {
 }
 
 pub struct Island {
+    ink: Palette,
     height: Spring,
     width: Spring,
     /// 0 is the small shape, 1 the warning; the content moves between the two places.
@@ -73,7 +98,6 @@ pub struct Island {
     /// Kept out of ordinary checks, popup and dimming both: it joins for the warning only.
     pub warning_only: bool,
     title: Swap,
-    num: Odo,
     state: State,
     /// Seconds since it was last asked for, and since it was last dismissed.
     since_open: f32,
@@ -89,6 +113,7 @@ pub struct Island {
 impl Island {
     pub fn new() -> Island {
         Island {
+            ink: ink(),
             height: Spring::new(0.0, 190.0, 17.0),
             width: Spring::new(56.0, 140.0, 18.0),
             big: Spring::new(0.0, 190.0, 22.0),
@@ -98,7 +123,6 @@ impl Island {
             elsewhere: false,
             warning_only: false,
             title: Swap::new(Font::Title),
-            num: Odo::new(Font::Small),
             state: State::default(),
             since_open: 0.0,
             since_close: 0.0,
@@ -133,10 +157,11 @@ impl Island {
             LOOKING | CLOSER => Some("Looking for you"),
             FOUND => Some("There you are"),
             NOBODY if state.hint == HINT_NONE => Some("Nobody seen"),
-            UNAVAILABLE => Some("Camera unavailable"),
+            UNAVAILABLE => Some(unavailable_words(state.why).0),
             NOBODY | WARNING => Some(match state.hint {
                 HINT_CLOSER => "Come closer",
                 HINT_MOVE_IN => "Move into view",
+                _ if warning => soon(state.get(ACTION)),
                 _ => "Still nobody",
             }),
             _ => None,
@@ -150,7 +175,8 @@ impl Island {
             Some(title) => {
                 // With the popup kept for warnings, a check can still dim the screen.
                 let joins = !self.warning_only;
-                let popup = warning || (joins && state.show_checks());
+                // A check asked for by hand is always answered.
+                let popup = warning || (joins && (state.show_checks() || state.asked != 0));
                 if popup && !self.wanted && self.height.v > 20.0 {
                     self.since_open = 1.0;
                 }
@@ -159,8 +185,6 @@ impl Island {
                 self.finder.think(&state, now);
                 if warning {
                     let left = remaining(&state, now);
-                    let second = left.div_ceil(1000).max(1);
-                    self.num.set(&format!("{second} s"), -1.0);
                     self.left = unit(left as f32 / state.until.saturating_sub(state.since).max(1) as f32);
                 }
                 let dim = state.dim();
@@ -226,13 +250,12 @@ impl Island {
         self.parts.iter_mut().for_each(Spring::step);
         self.finder.step();
         self.title.step();
-        self.num.step();
     }
 
     /// Whether the next frame would differ from the last one.
     pub fn changed(&self) -> bool {
         [self.height, self.width, self.big].iter().chain(&self.parts).any(|s| !s.settled())
-            || (self.wanted && (self.finder.moving() || self.title.moving() || self.num.moving()))
+            || (self.wanted && (self.finder.moving() || self.title.moving()))
             // The countdown line creeps along while the warning is up.
             || (self.wanted && self.state.mode == WARNING)
     }
@@ -253,7 +276,11 @@ impl Island {
         let narrow = 1.0 - unit((w - 70.0) / 170.0);
         let belly = (self.height.u * 0.035).clamp(-9.0, 15.0);
         let pinch = (self.height.u * 0.05).clamp(-5.0, 12.0) * narrow;
-        c.solid(&melt(w, flat, belly, pinch), INK.panel);
+        let ink = &self.ink;
+        c.solid(&melt(w, flat, belly, pinch), ink.panel);
+        if ink.contrast {
+            c.stroke(&melt(w, flat, belly, pinch), 2.0, ink.text);
+        }
 
         let room = unit((flat - 30.0) / 18.0) * unit((w - 150.0) / 60.0);
         if room <= 0.01 {
@@ -265,31 +292,25 @@ impl Island {
 
         c.fade = room * finder.1;
         let size = lerp(30.0, 52.0, b) * (0.55 + 0.45 * finder.0);
-        let centre = lerp(CX - 81.0, CX - 150.0, b);
-        self.finder.draw(c, &INK, centre - size / 2.0, mid - 3.0 * b - size / 2.0, size);
+        let centre = lerp(CX - 81.0, CX - 94.0, b);
+        self.finder.draw(c, ink, centre - size / 2.0, mid - 3.0 * b - size / 2.0, size);
 
         c.fade = room * title.1;
-        let x = lerp(CX - 54.0, CX - 108.0, b);
-        self.title.draw(c, x, mid - 10.0 * b - (1.0 - title.0) * 9.0, INK.text);
+        let x = lerp(CX - 54.0, CX - 52.0, b);
+        self.title.draw(c, x, mid - 10.0 * b - (1.0 - title.0) * 9.0, ink.text);
 
         if self.state.mode == WARNING && b > 0.01 {
             let y = mid + 12.0;
             let grown = unit(b * 2.0 - 1.0);
             c.fade = room * second.1 * grown;
-            let dy = (1.0 - second.0) * -9.0;
-            let counting = action_words(self.state.get(ACTION)).0;
-            c.text(counting, Font::Small, x, y + dy, INK.sub);
-            let after = x + c.measure(counting, Font::Small) + 4.0;
-            self.num.draw(c, after, y + dy, INK.sub);
+            // The ring already counts; this line says what to do about it.
+            c.text("Move the mouse to stay", Font::SmallBold, x, y + (1.0 - second.0) * -9.0, ink.text);
 
             c.fade = room * rest.1 * grown;
-            let hint = "Press a key to stay";
-            let width = c.measure(hint, Font::Small);
-            c.text(hint, Font::Small, CX + 164.0 - width, y + (1.0 - rest.0) * -9.0, INK.sub);
             // What is left of the countdown, draining toward the camera.
             let span = (w / 2.0 - 34.0).max(0.0) * self.left;
             if span > 0.5 {
-                let color = INK.amber.mix(INK.lamp, unit(1.0 - (self.left * 10.0 - 3.0)));
+                let color = ink.amber.mix(ink.lamp, unit(1.0 - (self.left * 10.0 - 3.0)));
                 c.stroke(&[Seg::Move(CX - span, flat - 9.0), Seg::Line(CX + span, flat - 9.0)], 2.0, color.alpha(0.85));
             }
         }
@@ -304,7 +325,7 @@ mod tests {
     #[test]
     fn kept_out_of_checks_it_still_joins_the_warning() {
         let mut settings = DEFAULTS;
-        settings[DIM] = 2;
+        (settings[DIM], settings[SHOW]) = (2, 1);
         let at = |mode| State { mode, settings, until: 10_000, ..State::default() };
         let mut island = Island::new();
         island.warning_only = true;
@@ -315,5 +336,15 @@ mod tests {
         island.warning_only = false;
         island.advance(0.01, at(LOOKING), 0);
         assert_eq!((island.wanted, island.dim.t), (true, 0.3));
+    }
+
+    #[test]
+    fn a_check_asked_for_is_answered_even_when_checks_are_silent() {
+        let at = |asked| State { mode: LOOKING, settings: DEFAULTS, asked, ..State::default() };
+        let mut island = Island::new();
+        island.advance(0.01, at(0), 0);
+        assert!(!island.wanted);
+        island.advance(0.01, at(1), 0);
+        assert!(island.wanted);
     }
 }

@@ -16,11 +16,13 @@ use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use windows::core::{w, Result};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::core::{w, Result, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::{GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[path = "../shared.rs"]
@@ -28,11 +30,48 @@ mod shared;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const PICTURE: (i32, i32) = (640, 360);
-const BELOW: i32 = 92;
-const GREEN: COLORREF = COLORREF(0x0050_C040);
-const RED: COLORREF = COLORREF(0x0040_40E0);
-const PALE: COLORREF = COLORREF(0x00F0_F0F0);
-const MUTED: COLORREF = COLORREF(0x0098_9898);
+const BELOW: i32 = 100;
+const WM_DPICHANGED: u32 = 0x02E0;
+
+/// The colours of the other windows, in GDI's blue-green-red order.
+struct Colors {
+    back: COLORREF,
+    text: COLORREF,
+    sub: COLORREF,
+    mute: COLORREF,
+    good: COLORREF,
+    amber: COLORREF,
+}
+
+const DARK: Colors = Colors {
+    back: COLORREF(0x0025_2222),
+    text: COLORREF(0x00F4_F3F3),
+    sub: COLORREF(0x00BD_B8B8),
+    mute: COLORREF(0x009C_9595),
+    good: COLORREF(0x006E_CF5C),
+    amber: COLORREF(0x004B_B0E8),
+};
+const LIGHT: Colors = Colors {
+    back: COLORREF(0x00FF_FFFF),
+    text: COLORREF(0x001B_1919),
+    sub: COLORREF(0x0051_4B4B),
+    mute: COLORREF(0x0074_6D6D),
+    good: COLORREF(0x0041_8B2E),
+    amber: COLORREF(0x000A_69A8),
+};
+
+fn colors() -> Colors {
+    if shared::high_contrast() {
+        let system = |index| COLORREF(unsafe { GetSysColor(index) });
+        let text = system(COLOR_WINDOWTEXT);
+        return Colors { back: system(COLOR_WINDOW), text, sub: text, mute: text, good: text, amber: system(COLOR_HOTLIGHT) };
+    }
+    if shared::light_theme(w!("AppsUseLightTheme")) {
+        LIGHT
+    } else {
+        DARK
+    }
+}
 
 struct Frame {
     width: usize,
@@ -98,7 +137,7 @@ fn watch() {
             continue;
         }
         let spawned = Command::new(beside_exe("nodoff-camera.exe"))
-            .args(["10000", "100", &shared::smallest_face().to_string(), &shared::DETAIL_NEEDED.to_string(), "--show"])
+            .args(["600000", "100", &shared::smallest_face().to_string(), &shared::DETAIL_NEEDED.to_string(), "--show"])
             .args(shared::camera_args(shared::camera_pick().as_ref()))
             .stdout(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
@@ -169,17 +208,35 @@ fn main() -> Result<()> {
             lpfnWndProc: Some(procedure),
             hInstance: instance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
+            // The program's icon, which the build puts in as resource 1.
+            hIcon: LoadIconW(Some(instance), PCWSTR(1 as *const u16)).unwrap_or_default(),
             lpszClassName: class,
             ..Default::default()
         });
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let scale = GetDpiForSystem() as f32 / 96.0;
+        // In the middle of the screen the mouse is on, like the other windows.
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let (mut dpi, mut unused) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused);
+        // Larger with Windows' text size, as far as the screen allows.
+        let across = (info.rcWork.bottom - info.rcWork.top) as f32 / (PICTURE.1 + BELOW + 60) as f32;
+        let scale = (dpi as f32 / 96.0 * shared::text_scale()).min(across);
         let px = |v: i32| (v as f32 * scale) as i32;
         let mut frame = RECT { left: 0, top: 0, right: px(PICTURE.0), bottom: px(PICTURE.1 + BELOW) };
-        AdjustWindowRectEx(&mut frame, style, false, WS_EX_TOPMOST)?;
-        let window = CreateWindowExW(WS_EX_TOPMOST, class, w!("Nodoff camera test"), style, px(60), px(60), frame.right - frame.left, frame.bottom - frame.top, None, None, Some(instance), None)?;
+        AdjustWindowRectExForDpi(&mut frame, style, false, WINDOW_EX_STYLE(0), dpi)?;
+        let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+        let work = info.rcWork;
+        let (x, y) = ((work.left + work.right - width) / 2, (work.top + work.bottom - height) / 2);
+        let window = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Nodoff camera test"), style, x.max(work.left), y.max(work.top), width, height, None, None, Some(instance), None)?;
         WINDOW.store(window.0 as isize, SeqCst);
+        let dark = i32::from(!shared::light_theme(w!("AppsUseLightTheme")));
+        let _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dark as *const i32).cast(), 4);
         let _ = ShowWindow(window, SW_SHOW);
+        let _ = SetForegroundWindow(window);
         // Notices when frames stop coming.
         SetTimer(Some(window), 1, 500, None);
         std::thread::spawn(watch);
@@ -212,6 +269,18 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 shared::trim_memory();
                 LRESULT(0)
             }
+            WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => {
+                let _ = DestroyWindow(window);
+                LRESULT(0)
+            }
+            // Moved to a screen with another scale: take the size Windows suggests.
+            WM_DPICHANGED => {
+                // SAFETY: with this message Windows passes a rectangle in lparam.
+                let to = *(l.0 as *const RECT);
+                let _ = SetWindowPos(window, None, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = InvalidateRect(Some(window), None, false);
+                LRESULT(0)
+            }
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
                 paint(window);
@@ -236,7 +305,9 @@ unsafe fn paint(window: HWND) {
         let dc = CreateCompatibleDC(Some(screen));
         let bitmap = CreateCompatibleBitmap(screen, all.right, all.bottom);
         let previous = SelectObject(dc, bitmap.into());
-        FillRect(dc, &all, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+        let back = CreateSolidBrush(colors().back);
+        FillRect(dc, &all, back);
+        let _ = DeleteObject(back.into());
         SetBkMode(dc, TRANSPARENT);
         draw(dc, all.right as f32 / PICTURE.0 as f32, &lock(&VIEW));
         let _ = BitBlt(screen, 0, 0, all.right, all.bottom, Some(dc), 0, 0, SRCCOPY);
@@ -250,7 +321,11 @@ unsafe fn paint(window: HWND) {
 unsafe fn draw(dc: HDC, scale: f32, view: &View) {
     let px = |v: i32| (v as f32 * scale) as i32;
     let fresh = view.frame.as_ref().filter(|f| f.at.elapsed() < Duration::from_secs(2));
+    let colors = colors();
     unsafe {
+        // Black behind the picture, whatever the theme: it is a viewfinder.
+        let picture = RECT { left: 0, top: 0, right: px(PICTURE.0), bottom: px(PICTURE.1) };
+        FillRect(dc, &picture, HBRUSH(GetStockObject(BLACK_BRUSH).0));
         if let Some(frame) = &view.frame {
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -273,7 +348,7 @@ unsafe fn draw(dc: HDC, scale: f32, view: &View) {
             if let Some([x, y, w, h]) = frame.face {
                 let sx = |v: usize| px(left + (v as f32 * fit) as i32);
                 let sy = |v: usize| px(top + (v as f32 * fit) as i32);
-                let brush = CreateSolidBrush(if frame.kind == 1 { GREEN } else { RED });
+                let brush = CreateSolidBrush(if frame.kind == 1 { DARK.good } else { DARK.amber });
                 for shrink in 0..px(3) {
                     let edge = RECT { left: sx(x) + shrink, top: sy(y) + shrink, right: sx(x + w) - shrink, bottom: sy(y + h) - shrink };
                     FrameRect(dc, &edge, brush);
@@ -282,24 +357,33 @@ unsafe fn draw(dc: HDC, scale: f32, view: &View) {
             }
         }
 
+        // The same words as the setup window.
         let (verdict, color, detail) = match fresh {
-            _ if !view.trouble.is_empty() => ("No picture", RED, view.trouble.clone()),
-            None => ("Waiting for the camera", PALE, "If your antivirus asks about the camera, allow it".into()),
-            Some(Frame { face: None, dark: true, .. }) => ("Nothing to see", PALE, "Covered or very dark: the PC stays awake".into()),
-            Some(Frame { face: None, .. }) => ("NOT detected", RED, "No face found".into()),
-            Some(f) if f.kind == 2 => ("NOT detected", RED, "Too far away, come closer".into()),
-            Some(f) if f.kind == 1 => ("Detected", GREEN, format!("{}% of the face is in the picture", f.inside)),
-            Some(f) => ("NOT detected", RED, format!("Only {}% of the face's width is in the picture, it needs 50%", f.inside)),
+            _ if !view.trouble.is_empty() => ("No picture", colors.amber, view.trouble.clone()),
+            None => ("Starting the camera", colors.amber, "Allow it if your antivirus asks".into()),
+            Some(Frame { face: None, dark: true, .. }) => ("Camera covered, or the room is very dark", colors.amber, "Nodoff stays awake when it cannot see".into()),
+            Some(Frame { face: None, .. }) => ("Looking for your face", colors.amber, "No face found".into()),
+            Some(f) if f.kind == 2 => ("Come a little closer", colors.amber, "Too far away to count".into()),
+            Some(f) if f.kind == 1 => ("Sees you", colors.good, format!("{}% of your face is in view", f.inside)),
+            Some(f) => ("Move into view", colors.amber, format!("Only {}% of your face's width is in view, and it takes 50%", f.inside)),
         };
-        text(dc, px(16), px(PICTURE.1 + 10), px(30), 600, color, &verdict);
-        text(dc, px(16), px(PICTURE.1 + 46), px(17), 400, PALE, &detail);
+        // A dot in the verdict's colour, as in setup.
+        let brush = CreateSolidBrush(color);
+        let old = SelectObject(dc, brush.into());
+        let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        let _ = Ellipse(dc, px(18), px(PICTURE.1 + 21), px(28), px(PICTURE.1 + 31));
+        SelectObject(dc, pen);
+        SelectObject(dc, old);
+        let _ = DeleteObject(brush.into());
+        text(dc, px(36), px(PICTURE.1 + 12), px(22), 600, colors.text, verdict);
+        text(dc, px(16), px(PICTURE.1 + 46), px(17), 400, colors.sub, &detail);
         let camera = match &view.frame {
             Some(f) if f.infrared => "Infrared camera. ",
             Some(_) => "Webcam. ",
             None => "",
         };
-        let note = format!("{camera}No sleeping while this window shows. Only the box's numbers are saved.");
-        text(dc, px(16), px(PICTURE.1 + 68), px(14), 400, MUTED, &note);
+        let note = format!("{camera}Nodoff will not sleep while this is open. No picture is ever saved.");
+        text(dc, px(16), px(PICTURE.1 + 74), px(14), 400, colors.mute, &note);
     }
 }
 

@@ -14,6 +14,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::shared::high_contrast;
+
 #[derive(Clone, Copy)]
 pub struct Rgba(pub f32, pub f32, pub f32, pub f32);
 
@@ -34,6 +36,7 @@ impl Rgba {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub panel: Rgba,
     pub raise: Rgba,
@@ -43,6 +46,10 @@ pub struct Palette {
     pub mute: Rgba,
     pub lamp: Rgba,
     pub amber: Rgba,
+    /// "It sees you."
+    pub good: Rgba,
+    /// High contrast: controls get outlines, since their fills hardly differ from the background.
+    pub contrast: bool,
 }
 
 pub const DARK: Palette = Palette {
@@ -54,6 +61,8 @@ pub const DARK: Palette = Palette {
     mute: Rgba::hex(0x95959c),
     lamp: Rgba::hex(0xff5a5f),
     amber: Rgba::hex(0xe8b04b),
+    good: Rgba::hex(0x5ccf6e),
+    contrast: false,
 };
 
 pub const LIGHT: Palette = Palette {
@@ -65,7 +74,34 @@ pub const LIGHT: Palette = Palette {
     mute: Rgba::hex(0x6d6d74),
     lamp: Rgba::hex(0xd9363e),
     amber: Rgba::hex(0xa8690a),
+    good: Rgba::hex(0x2e8b41),
+    contrast: false,
 };
+
+/// The theme's colours, or Windows' own where high contrast is on.
+pub fn palette(light: bool) -> Palette {
+    if !high_contrast() {
+        return if light { LIGHT } else { DARK };
+    }
+    // Windows keeps a colour as blue, green, red.
+    let system = |index| {
+        let color = unsafe { GetSysColor(index) };
+        Rgba::hex((color & 0xff) << 16 | (color & 0xff00) | (color >> 16 & 0xff))
+    };
+    let (back, text) = (system(COLOR_WINDOW), system(COLOR_WINDOWTEXT));
+    Palette {
+        panel: back,
+        raise: back.mix(text, 0.14),
+        line: back.mix(text, 0.4),
+        text,
+        sub: text,
+        mute: text,
+        lamp: system(COLOR_HIGHLIGHT),
+        amber: system(COLOR_HOTLIGHT),
+        good: text,
+        contrast: true,
+    }
+}
 
 #[derive(Clone, Copy)]
 pub enum Font {

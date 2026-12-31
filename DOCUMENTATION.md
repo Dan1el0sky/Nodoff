@@ -37,7 +37,7 @@ These are the owner's standing wishes. `CLAUDE.md` repeats the essential ones, s
 ### How they talk
 
 - **Shared memory** `Local\NodoffState` holds one `State` struct (`src/shared.rs`). `nodoff.exe` writes it, the panel reads it.
-- **Window message** `WM_FROM_PANEL` (`WM_APP + 1`) carries commands from the panel back to the tray program: `CMD_CHECK`, `CMD_PAUSE`, `CMD_QUIT`, `CMD_AUTOSTART`, `CMD_TEST`, `CMD_OPEN`, `CMD_UPDATE`, `CMD_CHECK_UPDATE`, and `CMD_SET + setting index` to change a setting.
+- **Window message** `WM_FROM_PANEL` (`WM_APP + 1`) carries commands from the panel back to the tray program: `CMD_CHECK`, `CMD_PAUSE`, `CMD_QUIT`, `CMD_AUTOSTART`, `CMD_TEST`, `CMD_OPEN`, `CMD_UPDATE`, `CMD_CHECK_UPDATE`, and `CMD_SET + setting index` to change a setting. `CMD_PAUSE` takes a length in minutes, `PAUSE_FOREVER` (until resumed or restarted), or 0: resume if paused, else an hour. The pauses on offer are `PAUSES` in `shared.rs`.
 - **Exit codes and stdout** carry the camera helper's answers (section 5).
 - **One copy at a time:** mutex `Local\Nodoff`. Starting a second copy opens the settings of the first.
 - **Window classes:** `NodoffApp`, `NodoffPanel`, `NodoffSettings`, `NodoffSetup`, `NodoffCameraTest`, `NodoffDim`. The test build (section 8) has `NodoffTest...` names instead.
@@ -70,7 +70,7 @@ nodoff-update.exe --install     downloads that installer, verifies it and runs i
 1. Treats a gap of over 10 s as the PC having slept, and starts a fresh interval.
 2. Publishes whether the PC is on battery, trims memory, and looks after updates.
 3. After a device change with the lid closed, probes for a plugged-in camera.
-4. Runs `single_look()` if "Check now" was asked for. It reports and never sleeps.
+4. Runs `single_look()` if "Check now" was asked for. It reports and never sleeps, and its popup shows even where checks are otherwise silent (`State.asked`).
 5. Does nothing while the camera test or setup window is open, the lid blocks checks, the screen is off, the PC is locked after having acted, checks are paused, or a game is in front.
 6. If the last look saw someone, calls `power::stay_awake()` every 30 s (`STAY_EVERY_MS`), so Windows' own timers do not turn the screen off on a person sitting still.
 7. When both the idle time and the time since the last check are long enough, runs `cycle()`. While a video keeps the screen on, the longer `video` interval applies.
@@ -84,7 +84,7 @@ nodoff-update.exe --install     downloads that installer, verifies it and runs i
 
 **The safety principle:** when in doubt, stay awake. Every failure, stuck helper or unreadable picture counts as "cannot tell", never as "nobody".
 
-The camera is not used if Windows' privacy records show another program using it. A helper that runs for over 25 s is killed.
+The camera is not used if Windows' privacy records show another program using it. A helper that runs for over 25 s is killed. When a look comes to nothing, `State.why` says whether it was too dark or the camera was in use, and the panel, popup and tooltip say the same (`unavailable_words`).
 
 ## 5. How a camera check decides (`src/bin/nodoff-camera.rs`)
 
@@ -109,7 +109,7 @@ Infrared cameras light every other frame; unlit frames are skipped.
 | 12 | Too dark or covered to tell |
 | anything else | Could not check |
 
-While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW partial` or `SAW nothing` as that changes, and last one result line with the numbers, which lands in the log. With `--show` it also pipes each frame to whoever started it (`IMG ...` header plus grey pixels), for the live view.
+While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW partial` or `SAW nothing` as that changes, and last one result line with the numbers, which lands in the log. With `--show` it also pipes each frame to whoever started it (`IMG ...` header plus grey pixels), for the live view. A live view may run for 10 minutes before it has to be started again, so the picture does not freeze every few seconds, and it exits at once if nobody reads it any more.
 
 **Antivirus programs may ask again whenever `nodoff-camera.exe` changes.** Keep it small and stable. Thresholds that might need tuning are passed in by the callers for that reason.
 
@@ -144,7 +144,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | File | Contents |
 |---|---|
 | `main.rs` | Tray program. `App` (shared app state, lid, screen, lock, commands), `watch_over`, `cycle`, `single_look`, `act`, `Checker` (starts and reads the camera helper), game pause, keep-awake, autostart, loading and saving settings, `log` |
-| `shared.rs` | What the programs share: class names (and `fake`, the test build's made-up world), development build numbers and what counts as newer, commands, modes, setting indexes with `DEFAULTS`, `KEYS` and `CHOICES`, the `State` struct, shared memory, camera pick, version helpers, theme, memory trim, idle time |
+| `shared.rs` | What the programs share: class names (and `fake`, the test build's made-up world), development build numbers and what counts as newer, commands, pause lengths, modes, setting indexes with `DEFAULTS`, `KEYS` and `CHOICES`, the `State` struct, shared memory, camera pick, version helpers, theme, high contrast, Windows' text size, memory trim, idle time |
 | `tray.rs` | The tray icon (drawn by hand into a small bitmap, no graphics library), its animation, tooltip, menu, update notification, and the window procedure for lid, screen, lock and device events |
 | `power.rs` | What this PC can do (Modern Standby or classic sleep, hibernate), `stay_awake`, `suspend` |
 | `game.rs` | Whether a game is in front: exclusive full screen, known to Windows as a game, or in a game store folder |
@@ -156,23 +156,25 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 |---|---|
 | `nodoff-camera.rs` | The camera check (section 5) |
 | `nodoff-update.rs` | GitHub's "latest release" over WinHTTP. Accepts only `Nodoff-Setup-x.y.z.exe` from this repository's releases (a development build also `Nodoff-Dev-Setup-x.y.z-prN-bM.exe` from `dev-builds`), and checks its size and SHA-256 before running it silently |
-| `nodoff-camera-test.rs` | Live view window with a box around the face, in plain GDI. Writes numbers only to `camera-test.log` |
+| `nodoff-camera-test.rs` | Live view window with a box around the face, in plain GDI to stay small, in the same colours and words as setup. Writes numbers only to `camera-test.log` |
 
 ### `src/bin/nodoff-panel/`
 
 | File | Contents |
 |---|---|
 | `main.rs` | Picks the window from the flag, runs the frame loop, one island and dim sheet per screen. The screen with the popup dims by its own island, the others by one that is never drawn |
-| `panel.rs` | The tray panel: status, everyday settings, pause, check now, quit, update button, lid notice |
-| `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop". `warning_only` keeps one out of ordinary checks |
+| `panel.rs` | The tray panel: status, the three everyday settings (marked when they are the battery's), pause with its lengths, check now, quit (asked twice), update button, lid notice |
+| `island.rs` | The popup and warning that melt out of the top of the screen, including the smaller "Look at the laptop". The warning counts down in one place, the ring. `warning_only` keeps one out of ordinary checks |
 | `screens.rs` | Which displays there are, which is the laptop's, and what each shows (`roles`) |
-| `settings.rs` | The window behind the gear: action, battery settings, camera, distance, external displays, gaming, updates, sign-in, "check for updates now" with when it last did, camera test, setup again, version |
+| `settings.rs` | The window behind the gear, in four tabs. **General:** timing, action, distance, camera, gaming, sign-in. **Popup:** popup and dimming, also while a video plays, external displays, sound. **On battery.** **More:** updates, camera test, setup again. The version is in the corner |
 | `setup.rs` | First-run setup in four steps: welcome, camera (with live view and the "Uncover your camera" notice), timing, where the icon is |
 | `window.rs` | Host for the settings and setup windows (`Scene` trait) |
-| `ui.rs` | Buttons, arrows and toggles for those windows |
+| `ui.rs` | Buttons, steppers (− + for numbers, arrows for words) and switches for those windows, with the mouse wheel and the keyboard |
 | `canvas.rs` | Thin layer over Direct2D, software rendering so no graphics driver is loaded; colours and fonts |
 | `motion.rs` | Springs, swapping text, rolling digits, the animated viewfinder |
 | `cameras.rs` | Camera list and live frames, through the camera helper |
+| `sound.rs` | The tick in the last seconds of the warning, made in memory |
+| `speak.rs` | Tells a screen reader what the drawn windows show |
 | `preview.rs` | Development only (`--features preview`): draws windows into files |
 
 ### Other folders
@@ -205,21 +207,30 @@ Settings, in index order (`src/shared.rs`). Only values listed in `CHOICES` are 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `every` | 30 | Seconds idle before a check |
+| `every` | 30 | Seconds idle before a check, up to 300 |
 | `video` | 120 | The same while a video keeps the screen on |
-| `warn` | 10 | Warning countdown, seconds |
+| `warn` | 10 | Warning countdown, seconds: 5, 10, 20 or 30 |
 | `dim` | 1 | Dim the screen: 0 never, 1 warning, 2 every check |
-| `show` | 1 | Show the popup at each check |
+| `show` | 0 | Show the popup at each check, not only for the warning |
 | `video_dim`, `video_show` | 1, 0 | The same two while a video plays |
 | `action` | 0 | 0 sleep, 1 hibernate, 2 lock, 3 screen off. Only what the PC can do is offered |
 | `battery` | 0 | Use the `battery_*` values while unplugged |
-| `battery_every`, `battery_warn`, `battery_show`, `battery_dim`, `battery_action` | 60, 10, 0, 1, 0 | Battery versions |
+| `battery_every`, `battery_warn`, `battery_show`, `battery_dim`, `battery_action` | 60, 10, 0, 1, 0 | Battery versions. When `battery` is first turned on and these are untouched, they start as copies of the everyday ones |
 | `distance` | 1 | 0 close, 1 normal, 2 far |
 | `gaming` | 1 | Pause while a game is in front |
 | `updates` | 1 | Check GitHub for new versions |
 | `other_displays` | 1 | When displays without the popup show their message and dim: 0 warning only, 1 every check |
+| `sound` | 0 | A tick in each of the last 3 seconds of the warning |
 
-To add a setting: add its index, raise `COUNT`, and extend `DEFAULTS`, `KEYS` and `CHOICES` in `shared.rs`. Then give it a row in `panel.rs` or `settings.rs`, and its wording in the README.
+To add a setting: add its index, raise `COUNT`, and extend `DEFAULTS`, `KEYS` and `CHOICES` in `shared.rs`. Then give it a row in `settings.rs` (the panel holds only the everyday three), and its wording in the README.
+
+### Accessibility
+
+The windows are drawn, so Windows has no controls of its own in them. Three things make up for it, and a new control needs all of them:
+
+- **Keyboard:** Tab, Shift+Tab, Up and Down move; Left and Right change a value; Enter or Space presses; Esc closes. Controls register with `Ui::stop` (the panel has its own list, `Panel::stops`), and the outline is drawn last.
+- **Screen readers:** the control the keyboard is on, the panel's status when it opens, and the warning are sent as UI Automation notifications (`speak.rs`), only while something is listening. There is no tree of controls to explore, and it has not been tried with a real screen reader.
+- **Looks:** with high contrast on, Windows' own colours are used (`canvas::palette`), and everything grows with Windows' text size (`text_scale`), as far as the screen allows.
 
 ## 8. Build, test, debug
 
@@ -240,8 +251,8 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 **The test build** (`--features harness`) is how the end-to-end tests run the real programs without a camera, without sleeping the PC and without touching an installed copy:
 
 - it has its own window classes, mutex and shared memory, and the tests give it its own `LOCALAPPDATA`;
-- `world.txt` in its data folder is the world it sees: `person=` (`face`, `nobody`, `dark`, `far`, `partial`, `error`, `crash`, `hang`), `input_at=`, `screens=`, `sleep=`, `battery=`, `video=`, `game=`, `camera_user=`, `external_camera=`, `github=` (a folder), `dev_build=`, `clock_ahead=` and a few more (`fake::` in the sources);
-- `signals.log` there is what it asked of the world: camera runs, sleep, hibernate, lock, screen off, notifications, installers run;
+- `world.txt` in its data folder is the world it sees: `person=` (`face`, `nobody`, `dark`, `far`, `partial`, `error`, `crash`, `hang`), `input_at=`, `screens=`, `sleep=`, `battery=`, `video=`, `game=`, `camera_user=`, `external_camera=`, `github=` (a folder), `dev_build=`, `clock_ahead=`, `text_scale=`, `high_contrast=` and a few more (`fake::` in the sources);
+- `signals.log` there is what it asked of the world: camera runs, sleep, hibernate, lock, screen off, notifications, installers run, ticks, and what a screen reader would be told (`say ...`);
 - lid, screen, lock and device events are posted to it as `fake::WM_FAKE` messages.
 
 Anything new that asks Windows about the person or the PC, or acts on it, needs its fake there too, behind `#[cfg(feature = "harness")]`. A released program must never be built with that feature; `tests/installer.ps1` checks.
@@ -273,7 +284,9 @@ The tests open real windows and a tray icon for some minutes. Do not click them.
 
 **`main` is protected on GitHub:** no force pushes or deletion, and the check `build / build` (all tests, the installer and its test) must have passed before anything reaches it, for the owner too. So changes go through a pull request: a direct push of an unchecked commit is refused. The check is known by the jobs' names, `build` in `pull-request.yml` and `build` in `build.yml`; rename either and the protection must be changed to match, or no pull request can be merged. The `build` job in `build.yml` only collects the results of the others: it must keep `if: always()`, because a skipped check counts as passed.
 
-**Machines:** `build.yml` runs on 10 at once: 8 share the end-to-end tests, evened out by the seconds in `tests/e2e-times.txt` (a new test needs no change; renew the file from a run's log when the machines drift apart), one runs the unit tests and one builds and tests the installer. The owner set 10 as the most.
+**Machines:** `build.yml` runs on 10 at once: 8 share the end-to-end tests, evened out by the seconds in `tests/e2e-times.txt` (a new test runs without any change, counted as 15 s until it is timed), one runs the unit tests and one builds and tests the installer. The owner set 10 as the most.
+
+**Keep the test times up to date.** After adding a test, or changing how long one takes, wait for the pull request's run to finish, then put the measured seconds in `tests/e2e-times.txt` and push it. Each machine runs its tests one at a time, so a test's time is the gap between its result line and the line before it in that job's log (`gh run view --job <id> --log`). Keep the longest first, as whole seconds.
 
 A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and merge the fix, or run it again from the Actions tab.
 
