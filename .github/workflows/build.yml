@@ -46,8 +46,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # With a fake person, PC, monitors and GitHub. Each machine takes every 8th test, so a new test
-      # is picked up by itself.
+      # With a fake person, PC, monitors and GitHub. The longest test goes first, each to the machine
+      # with the least to do so far, by the times in tests/e2e-times.txt. A new test is picked up by
+      # itself.
       - name: This machine's share of the end-to-end tests
         shell: bash
         env:
@@ -56,7 +57,15 @@ jobs:
         run: |
           set -o pipefail
           all=$(cargo test --features harness --test e2e -- --list --format terse | tr -d '\r' | sed -n 's/: test$//p')
-          mine=$(echo "$all" | awk -v n="$MACHINES" -v m="$MACHINE" '(NR - 1) % n == m - 1')
+          mine=$(awk 'NR == FNR { seconds[$2] = $1; next } { s = ($1 in seconds) ? seconds[$1] : 15; print s, $1 }' \
+              <(tr -d '\r' < tests/e2e-times.txt) <(echo "$all") |
+            LC_ALL=C sort -k1,1nr -k2,2 |
+            awk -v n="$MACHINES" -v m="$MACHINE" '{
+              to = 1
+              for (i = 2; i <= n; i++) if (load[i] + 0 < load[to] + 0) to = i
+              load[to] += $1
+              if (to == m) print $2
+            }')
           # With no names, every test would run.
           test -n "$mine" || { echo "::error::no tests for this machine"; exit 1; }
           echo "$(echo "$mine" | wc -l) of $(echo "$all" | wc -l) tests"
