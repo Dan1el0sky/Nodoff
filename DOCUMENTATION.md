@@ -268,7 +268,9 @@ The tests open real windows and a tray icon for some minutes. Do not click them.
 3. Run both kinds of test and open a pull request. Try its development build.
 4. Merge, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
 
-A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and push, or run it again from the Actions tab.
+**`main` is protected on GitHub:** no force pushes or deletion, and the check `build / build` (all tests, the installer and its test) must have passed before anything reaches it, for the owner too. So changes go through a pull request: a direct push of an unchecked commit is refused. The check is known by the jobs' names, `build` in `pull-request.yml` and `build` in `build.yml`; rename either and the protection must be changed to match, or no pull request can be merged.
+
+A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and merge the fix, or run it again from the Actions tab.
 
 The updater depends on all of this: it reads the latest release, takes the version from the tag, needs the asset's exact name and GitHub's SHA-256 digest, and will not take anything else.
 
