@@ -128,7 +128,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `build.ps1` | Release build with local paths removed from the binaries, then the installer |
 | `.cargo/config.toml` | Builds the C runtime in, so no redistributable is needed |
 | `.gitignore` | Keeps build output, logs and settings out of git |
-| `.github/workflows/build.yml` | On GitHub: all tests, the installer and the installer test. Used by the two below |
+| `.github/workflows/build.yml` | On GitHub: all tests, the installer and the installer test, on 10 machines at once. Used by the two below |
 | `.github/workflows/pull-request.yml` | On GitHub: a development build for each pull request, published to `dev-builds` |
 | `.github/workflows/release.yml` | On GitHub: releases a new version that reaches `main` |
 | `tests/e2e.rs` | End-to-end tests of the real programs in a made-up world (section 8) |
@@ -268,7 +268,9 @@ The tests open real windows and a tray icon for some minutes. Do not click them.
 3. Run both kinds of test and open a pull request. Try its development build.
 4. Merge, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
 
-**`main` is protected on GitHub:** no force pushes or deletion, and the check `build / build` (all tests, the installer and its test) must have passed before anything reaches it, for the owner too. So changes go through a pull request: a direct push of an unchecked commit is refused. The check is known by the jobs' names, `build` in `pull-request.yml` and `build` in `build.yml`; rename either and the protection must be changed to match, or no pull request can be merged.
+**`main` is protected on GitHub:** no force pushes or deletion, and the check `build / build` (all tests, the installer and its test) must have passed before anything reaches it, for the owner too. So changes go through a pull request: a direct push of an unchecked commit is refused. The check is known by the jobs' names, `build` in `pull-request.yml` and `build` in `build.yml`; rename either and the protection must be changed to match, or no pull request can be merged. The `build` job in `build.yml` only collects the results of the others: it must keep `if: always()`, because a skipped check counts as passed.
+
+**Machines:** `build.yml` runs on 10 at once: 8 share the end-to-end tests (every 8th test each, so new tests need no change), one runs the unit tests and one builds and tests the installer. The owner set 10 as the most.
 
 A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and merge the fix, or run it again from the Actions tab.
 
