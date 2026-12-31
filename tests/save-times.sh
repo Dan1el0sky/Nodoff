@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Puts the test times of a run on the branch test-times, which holds only that file. Takes the folder
-# with the "seconds name" files of the run. A test the run did not time keeps the time it had.
+# Puts the test times of a run on the branch test-times, which holds only that file and a README,
+# both written here. Takes the folder with the "seconds name" files of the run. A test the run did not time keeps the time it had.
 # Used by .github/workflows/save-times.yml.
 set -euo pipefail
 
@@ -13,6 +13,20 @@ fi
 export GIT_AUTHOR_NAME="github-actions[bot]"
 export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+
+readme='# test-times
+
+How long each end-to-end test of Nodoff took on GitHub, one "seconds name" line each, in
+`e2e-times.txt`. The tests are shared out between 8 machines by these times, so that the machines
+finish together.
+
+- GitHub writes this branch after the tests of a pull request or release. Do not edit it by hand:
+  the next save replaces whatever is here.
+- It holds no code and is never merged.
+- Without it the tests still run, shared out by `tests/e2e-times.txt` in the code, and the next save
+  creates it again.
+
+How it works: `DOCUMENTATION.md` on `main`, section "Releasing".'
 
 # Another run may save at the same moment: the push is then refused, and it starts over.
 for attempt in 1 2 3 4 5; do
@@ -27,7 +41,8 @@ for attempt in 1 2 3 4 5; do
     LC_ALL=C sort -k1,1nr -k2,2)
   blob=$(printf '%s\n%s\n' "# Seconds each end-to-end test last took on GitHub. Written by GitHub after each run." "$new" |
     git hash-object -w --stdin)
-  tree=$(printf '100644 blob %s\te2e-times.txt\n' "$blob" | git mktree)
+  about=$(printf '%s\n' "$readme" | git hash-object -w --stdin)
+  tree=$(printf '100644 blob %s\tREADME.md\n100644 blob %s\te2e-times.txt\n' "$about" "$blob" | git mktree)
   if [ -n "$parent" ] && [ "$tree" = "$(git rev-parse "$parent^{tree}")" ]; then
     echo "the times have not changed"
     exit 0

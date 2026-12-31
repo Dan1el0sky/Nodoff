@@ -288,7 +288,9 @@ The tests open real windows and a tray icon for some minutes. Do not click them.
 
 **Machines:** `build.yml` runs on 10 at once: 8 share the end-to-end tests, evened out by how long each took before (a new test runs without any change, counted as 15 s until it is timed), one runs the unit tests and one builds and tests the installer. The owner set 10 as the most.
 
-**The test times keep themselves up to date.** Each end-to-end machine times its tests as they pass (`tests/time-tests.sh`), and `save-times.yml` puts the times on the branch `test-times`, which holds only `e2e-times.txt`, one commit per change. The next run reads them once, in the `times` job, so that all machines share out by the same ones; `tests/e2e-times.txt` fills in what the branch does not have. A fork's run reads them but cannot save. Deleting the branch is safe: the next run makes it again. Nothing else may write to the repository from a test run.
+**The test times keep themselves up to date.** Each end-to-end machine times its tests as they pass (`tests/time-tests.sh`), and `save-times.yml` puts the times on the branch `test-times`, which holds only `e2e-times.txt` and a `README.md` saying what it is for, one commit per change. Both files are written by `tests/save-times.sh` (the README's text is in it), so hand edits there are replaced. The next run reads them once, in the `times` job, so that all machines share out by the same ones; `tests/e2e-times.txt` fills in what the branch does not have. A fork's run reads them but cannot save. If the branch is lost, the next run makes it again. Saving the times is the only thing a test run may write to the repository.
+
+**Protecting `test-times`:** the owner wants it readable and writable but not deletable. That is a branch ruleset on GitHub (Settings, Rules) for `test-times` with only **Restrict deletions** and **Block force pushes**. Require nothing else there, such as pull requests or checks, or the saving is refused.
 
 A merge without a new version releases nothing. If a workflow fails, nothing is published: fix the cause and merge the fix, or run it again from the Actions tab.
 
