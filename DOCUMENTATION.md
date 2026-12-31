@@ -132,6 +132,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `.github/workflows/build.yml` | On GitHub: all tests, the installer and the installer test, on 10 machines at once. Used by the two below |
 | `.github/workflows/pull-request.yml` | On GitHub: a development build for each pull request, published to `dev-builds` |
 | `.github/workflows/release.yml` | On GitHub: releases a new version that reaches `main` |
+| `.github/workflows/claude.yml` | On GitHub: answers `@claude` in issues and pull requests with the latest Sonnet. `[low]`, `[medium]`, `[high]`, `[xhigh]` or `[max]` in the message sets the effort; without one it is medium |
 | `tests/e2e.rs` | End-to-end tests of the real programs in a made-up world (section 8) |
 | `tests/e2e-times.txt` | How long each of them takes on GitHub, for sharing them between machines |
 | `tests/fakes/camera.rs` | The tests' stand-in for the camera helper, and for a downloaded installer |

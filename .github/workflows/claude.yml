@@ -30,6 +30,22 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Read the effort tag
+        id: effort
+        env:
+          # The message that mentioned @claude. Passed as variables so its text is never run as code.
+          TITLE: ${{ github.event_name == 'issues' && github.event.issue.title || '' }}
+          MESSAGE: ${{ github.event.comment.body || github.event.review.body || github.event.issue.body }}
+        run: |
+          # First [low], [medium], [high], [xhigh] or [max] wins; quoted lines are ignored.
+          level=$(printf '%s\n' "$TITLE" "$MESSAGE" | grep -v '^[[:space:]]*>' | grep -oiE '\[(low|medium|high|xhigh|max)\]' | head -n 1 | tr -d '[]' | tr '[:upper:]' '[:lower:]')
+          echo "level=${level:-medium}" >> "$GITHUB_OUTPUT"
+
+      # The action installs an older, fixed version, which may not know the newest Sonnet.
+      - name: Install the latest Claude Code
+        shell: bash
+        run: curl -fsSL https://claude.ai/install.sh | bash -s latest
+
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
@@ -43,8 +59,8 @@ jobs:
           # Optional: Give a custom prompt to Claude. If this is not specified, Claude will perform the instructions specified in the comment that tagged it.
           # prompt: 'Update the pull request description to include a summary of changes.'
 
-          # Optional: Add claude_args to customize behavior and configuration
-          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
-          # or https://code.claude.com/docs/en/cli-reference for available options
-          # claude_args: '--allowed-tools Bash(gh pr *)'
+          path_to_claude_code_executable: /home/runner/.local/bin/claude
 
+          # "sonnet" is the newest Sonnet the installed Claude Code knows.
+          # See https://code.claude.com/docs/en/cli-reference for the other options.
+          claude_args: '--model sonnet --effort ${{ steps.effort.outputs.level }}'
