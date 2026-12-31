@@ -1040,7 +1040,9 @@ fn autostart_is_on() -> bool {
 fn set_autostart(on: bool) {
     let mut key = HKEY::default();
     unsafe {
-        if RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, KEY_SET_VALUE, &mut key) != ERROR_SUCCESS {
+        // Created when missing: a new account may have no startup list yet.
+        let opened = RegCreateKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, None, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, None, &mut key, None);
+        if opened != ERROR_SUCCESS {
             return log("could not open the startup list");
         }
         if on {

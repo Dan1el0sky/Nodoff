@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 # Installs the installer just built, uses it, updates to it from the latest release, and uninstalls.
-# It installs and removes Nodoff for real, so it only runs on GitHub's throwaway machines.
+# It installs and removes Nodoff for real, and clears the start-up list, so it only runs on GitHub's
+# throwaway machines.
 $ErrorActionPreference = 'Stop'
-if ($env:CI -ne 'true') { throw 'This installs and uninstalls Nodoff: it only runs on a CI machine.' }
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'This installs and uninstalls Nodoff: it only runs on a machine of GitHub''s.' }
 
 $root = Split-Path $PSScriptRoot
 $version = (Select-String -Path "$root\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
@@ -52,6 +53,9 @@ function Uninstall {
     Assert (-not (Get-ItemProperty $runKey -Name Nodoff -ErrorAction SilentlyContinue)) 'the start-up entry is still there'
 }
 
+# As on a new account, which may have no start-up list at all.
+if (Test-Path $runKey) { Remove-Item $runKey -Recurse -Force }
+
 Say "a first install of $([IO.Path]::GetFileName($installer))"
 Install $installer
 foreach ($file in $programs + 'LICENSE') { Assert (Test-Path "$app\$file") "$file is missing" }
@@ -63,7 +67,8 @@ $built = (Get-Item "$app\nodoff.exe").VersionInfo.ProductVersion.Trim()
 Assert ($built -eq $version) "the program says $built, not $version"
 Wait-For 'the first-run settings' { Test-Path "$data\settings.txt" }
 Wait-For 'the log' { (Test-Path "$data\nodoff.log") -and (Select-String -Path "$data\nodoff.log" -Pattern 'started' -Quiet) }
-Assert ((Get-ItemProperty $runKey -Name Nodoff).Nodoff -eq "`"$app\nodoff.exe`"") 'the start-up entry'
+$entry = (Get-ItemProperty $runKey -Name Nodoff -ErrorAction SilentlyContinue).Nodoff
+Assert ($entry -eq "`"$app\nodoff.exe`"") "the start-up entry is '$entry'"
 
 Say 'the real camera helper, on a machine with no camera'
 foreach ($argument in '--probe', '--list') {
