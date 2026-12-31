@@ -826,9 +826,13 @@ fn darkest(pc: &mut Pc, what: &str, mut done: impl FnMut(&mut Pc) -> bool) -> (u
     let mut most = (0, 0);
     pc.until(what, 25, |pc| {
         let now = dimming();
+        // What was on the screens once the moment has come does not count.
+        if done(pc) {
+            return true;
+        }
         most.0 = most.0.max(now.get(&LAPTOP).copied().unwrap_or(0));
         most.1 = most.1.max(now.get(&MONITOR).copied().unwrap_or(0));
-        done(pc)
+        false
     });
     most
 }
@@ -872,8 +876,11 @@ fn the_external_screen_can_be_kept_for_the_warning() {
     let mut popped = false;
     // Up to the warning: only the laptop takes part.
     let before = darkest(&mut pc, "the warning", |pc| {
-        popped |= popup(pc, MONITOR) != "-";
-        pc.logged("showing the warning")
+        // The popup is read first: one seen while the warning has still not started came too early.
+        let seen = popup(pc, MONITOR) != "-";
+        let warning = pc.logged("showing the warning");
+        popped |= seen && !warning;
+        warning
     });
     assert!(before.0 > 20, "the laptop dims for the check: {before:?}");
     assert_eq!(before.1, 0, "the monitor stays as it was");
@@ -894,7 +901,8 @@ fn dimming_and_the_popup_can_be_turned_off() {
     let mut pc = Pc::new();
     two_screens(&mut pc).setting("dim", 0).setting("show", 0).setting("warn", 10).start();
     let dim = darkest(&mut pc, "the warning", |pc| {
-        assert!(pc.logged("showing the warning") || popup(pc, LAPTOP) == "-", "a popup during the check");
+        let seen = popup(pc, LAPTOP) != "-";
+        assert!(!seen || pc.logged("showing the warning"), "a popup during the check");
         popup(pc, LAPTOP) == "Still nobody"
     });
     pc.wait(2);
