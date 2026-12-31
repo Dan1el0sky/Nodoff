@@ -17,12 +17,11 @@ These are the owner's standing wishes.
 
 1. **Stay very light.** Idle memory under 1 MB is the headline feature. Anything heavy (camera, windows, network) goes in a separate short-lived program that exits when done, so its memory is freed at once. This goes for the UI too.
 2. **Never save, open or look at a camera picture.** Frames stay in memory. Logs hold numbers only. Do not add code that writes an image, and do not open captured images while debugging.
-3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`).
+3. **Commit often.** After each finished piece of work, commit to the local git with a descriptive message. Work on a clearly named branch (`feature/...`, `fix/...`, `release/x.y.z`). GitHub normally gets only `main` and version tags, but push another branch when the owner asks for it.
 4. **Authorship.** The repository owner is the commit author (the repository's git identity is already set, to their GitHub noreply address; never a personal one). Add a `Co-Authored-By: Claude <model name> <noreply@anthropic.com>` trailer.
-5. **Finished code gets a pull request; merging waits for the owner.** When the code is finished, push its branch and open a pull request into `main`: the tests run there. Both ways of publishing are automatic (section 9): every push to a branch with a pull request into `main` puts a public development build on GitHub, and a new version that reaches `main` is released to users. Merge or push to `main` only when the owner says so.
+5. **Publish only when asked.** No push or release on your own initiative. Both ways of publishing are automatic (section 9): every push to a branch with a pull request into `main` puts a public development build on GitHub, and a new version that reaches `main` is released to users. Merge or push to `main` only when the owner says so.
 6. **Nothing private in anything published:** no real names, email addresses, machine names, local paths or lists of installed programs.
 7. **Do not quit, reinstall or reconfigure the copy installed on the development PC** without asking. Test with a separate copy (section 8).
-8. **Read only what is needed** for the change or the question: the files and information it takes, not the whole project.
 
 ## 3. The programs
 
@@ -267,7 +266,7 @@ The tests open real windows and a tray icon for some minutes. Do not click them.
 
 1. Set the version in `Cargo.toml`, and let a build update `Cargo.lock`. Small improvements and bug fixes go up by 0.0.1, bigger features by 0.1.0, a very large update by 1.0.0.
 2. Write `release-notes/x.y.z.md`. Notes say what changed in that release and never refer or link to other releases. The installer's SHA-256 is added for you. A pull request fails without the file.
-3. Open a pull request: both kinds of test run there. Try its development build.
+3. Run both kinds of test and open a pull request. Try its development build.
 4. Merge, only when the owner says so. That creates the tag `vx.y.z` and the release, marked latest, with the asset `Nodoff-Setup-x.y.z.exe`.
 
 **`main` is protected on GitHub:** no force pushes or deletion, and the check `build / build` (all tests, the installer and its test) must have passed before anything reaches it, for the owner too. So changes go through a pull request: a direct push of an unchecked commit is refused. The check is known by the jobs' names, `build` in `pull-request.yml` and `build` in `build.yml`; rename either and the protection must be changed to match, or no pull request can be merged. The `build` job in `build.yml` only collects the results of the others: it must keep `if: always()`, because a skipped check counts as passed.
