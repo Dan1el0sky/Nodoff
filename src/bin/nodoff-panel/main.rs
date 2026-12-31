@@ -271,8 +271,8 @@ fn run(island: bool) -> Result<()> {
     let panel_dpi = panel_window.as_ref().map_or(1.0, |p| p.3);
     let local = |x: i32, y: i32| (x as f32 / panel_dpi - MARGIN, y as f32 / panel_dpi - MARGIN);
     let mut shown = false;
-    // The second of the warning that has had its tick, and whether it has been read out.
-    let mut ticked = 0;
+    // The warning that has had its chime, by when it began, and whether it has been read out.
+    let mut chimed = 0;
     let mut read_out = false;
     #[cfg(feature = "harness")]
     let mut reported = String::new();
@@ -361,11 +361,12 @@ fn run(island: bool) -> Result<()> {
             View::Islands(screens, notches, others) => {
                 // Without the tray program the last state it wrote is stale, so show nothing.
                 let current = if app.is_err() { State { mode: WATCHING, ..state } } else { state };
-                // A soft tick for each of the last three seconds, where that is wanted.
-                let second = panel::remaining(&current, now).div_ceil(1000);
-                if current.mode == WARNING && current.get(SOUND) != 0 && (1..=3).contains(&second) && second != ticked {
-                    ticked = second;
-                    sound::tick();
+                // A chime when five seconds are left, once for each warning, where that is wanted.
+                let left = panel::remaining(&current, now);
+                let second = left.div_ceil(1000);
+                if current.mode == WARNING && current.get(SOUND) != 0 && (1..=5000).contains(&left) && current.since != chimed {
+                    chimed = current.since;
+                    sound::chime();
                 }
                 // Which camera looks can change while this is up, and the screens follow it.
                 let wanted = roles(screens, current.camera_at == CAMERA_PLUGGED_IN);

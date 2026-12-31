@@ -173,7 +173,7 @@ While running it prints `USING inside` or `USING outside`, then `SAW far`, `SAW 
 | `canvas.rs` | Thin layer over Direct2D, software rendering so no graphics driver is loaded; colours and fonts |
 | `motion.rs` | Springs, swapping text, rolling digits, the animated viewfinder |
 | `cameras.rs` | Camera list and live frames, through the camera helper |
-| `sound.rs` | The tick in the last seconds of the warning, made in memory |
+| `sound.rs` | The chime when five seconds of the warning are left, made in memory |
 | `speak.rs` | Tells a screen reader what the drawn windows show |
 | `preview.rs` | Development only (`--features preview`): draws windows into files |
 
@@ -220,7 +220,7 @@ Settings, in index order (`src/shared.rs`). Only values listed in `CHOICES` are 
 | `gaming` | 1 | Pause while a game is in front |
 | `updates` | 1 | Check GitHub for new versions |
 | `other_displays` | 1 | When displays without the popup show their message and dim: 0 warning only, 1 every check |
-| `sound` | 0 | A tick in each of the last 3 seconds of the warning |
+| `sound` | 0 | A chime when 5 seconds of the warning are left |
 
 To add a setting: add its index, raise `COUNT`, and extend `DEFAULTS`, `KEYS` and `CHOICES` in `shared.rs`. Then give it a row in `settings.rs` (the panel holds only the everyday three), and its wording in the README.
 
@@ -252,7 +252,7 @@ Build the preview into its own target folder (`CARGO_TARGET_DIR`), so the normal
 
 - it has its own window classes, mutex and shared memory, and the tests give it its own `LOCALAPPDATA`;
 - `world.txt` in its data folder is the world it sees: `person=` (`face`, `nobody`, `dark`, `far`, `partial`, `error`, `crash`, `hang`), `input_at=`, `screens=`, `sleep=`, `battery=`, `video=`, `game=`, `camera_user=`, `external_camera=`, `github=` (a folder), `dev_build=`, `clock_ahead=`, `text_scale=`, `high_contrast=` and a few more (`fake::` in the sources);
-- `signals.log` there is what it asked of the world: camera runs, sleep, hibernate, lock, screen off, notifications, installers run, ticks, and what a screen reader would be told (`say ...`);
+- `signals.log` there is what it asked of the world: camera runs, sleep, hibernate, lock, screen off, notifications, installers run, chimes, and what a screen reader would be told (`say ...`);
 - lid, screen, lock and device events are posted to it as `fake::WM_FAKE` messages.
 
 Anything new that asks Windows about the person or the PC, or acts on it, needs its fake there too, behind `#[cfg(feature = "harness")]`. A released program must never be built with that feature; `tests/installer.ps1` checks.

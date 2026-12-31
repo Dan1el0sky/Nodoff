@@ -352,7 +352,7 @@ impl Settings {
         c.fill(24.0, rest + 6.0, WIDTH - 48.0, 1.0, 0.0, p.line);
         self.setting_row(c, p, rest + 10.0, OTHERS, "Show on external displays", true);
         let on = self.values.get(SOUND) != 0;
-        self.switch_row(c, p, rest + 10.0 + ROW, TICKING, "Sound in the last 3 seconds", on);
+        self.switch_row(c, p, rest + 10.0 + ROW, TICKING, "Sound with 5 seconds left", on);
     }
 
     fn battery(&mut self, c: &mut Canvas, p: &Palette) {

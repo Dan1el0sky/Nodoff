@@ -1041,13 +1041,16 @@ fn a_check_asked_for_is_shown_even_when_checks_are_silent() {
 }
 
 #[test]
-fn the_last_seconds_tick_when_wanted() {
-    for (sound, ticks) in [(0, 0), (1, 3)] {
+fn a_chime_sounds_with_five_seconds_left_when_wanted() {
+    for (sound, chimes) in [(0, 0), (1, 1)] {
         let mut pc = Pc::new();
-        pc.setting("sound", sound).setting("warn", 5).start();
+        pc.setting("sound", sound).setting("warn", 10).start();
+        pc.until("the warning", 30, |pc| pc.logged("showing the warning"));
+        pc.wait(2);
+        assert_eq!(pc.count("chime"), 0, "eight seconds left, sound={sound}");
         pc.until_signal("suspend", 30);
         pc.wait(1);
-        assert_eq!(pc.count("tick"), ticks, "sound={sound}");
+        assert_eq!(pc.count("chime"), chimes, "sound={sound}");
     }
 }
 
